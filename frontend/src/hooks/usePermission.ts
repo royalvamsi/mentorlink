@@ -1,4 +1,4 @@
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from './useAuth'
 import type { UserRole } from '../types/auth'
 
 // ─── RBAC Permissions Matrix (mirrors backend rbac.types.ts) ─────────────────

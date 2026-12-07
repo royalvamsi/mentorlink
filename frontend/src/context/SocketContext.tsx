@@ -1,47 +1,10 @@
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react'
+import { useEffect, useState, useCallback, type ReactNode } from 'react'
 import { io, type Socket } from 'socket.io-client'
-import { useAuth } from './AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import { notificationService, type NotificationItem } from '../services/notificationService'
+import { SocketContext, type SocketConnectionState } from './socketContextObject'
 
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:5000'
-
-export type SocketConnectionState =
-  | 'idle'
-  | 'connecting'
-  | 'connected'
-  | 'reconnecting'
-  | 'disconnected'
-  | 'auth_failed'
-
-interface SocketContextValue {
-  socket: Socket | null
-  connectionState: SocketConnectionState
-  isConnected: boolean
-  authError: string | null
-  reconnectAttempt: number
-  onlineUsers: string[]
-  isUserOnline: (userId: string) => boolean
-  unreadCount: number
-  latestNotification: NotificationItem | null
-  decrementUnread: () => void
-  clearUnread: () => void
-  incrementUnread: () => void
-}
-
-const SocketContext = createContext<SocketContextValue>({
-  socket: null,
-  connectionState: 'idle',
-  isConnected: false,
-  authError: null,
-  reconnectAttempt: 0,
-  onlineUsers: [],
-  isUserOnline: () => false,
-  unreadCount: 0,
-  latestNotification: null,
-  decrementUnread: () => {},
-  clearUnread: () => {},
-  incrementUnread: () => {},
-})
 
 function isSocketAuthFailure(message: string): boolean {
   return (
@@ -209,8 +172,4 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       {children}
     </SocketContext.Provider>
   )
-}
-
-export function useSocket() {
-  return useContext(SocketContext)
 }

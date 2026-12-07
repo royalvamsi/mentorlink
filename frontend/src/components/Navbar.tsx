@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
+import type { UserRole } from '../types/auth'
 import { NotificationBell } from './NotificationBell'
 import { GlobalSearchBar } from './GlobalSearchBar'
 import {
@@ -13,6 +14,7 @@ import {
   Target,
   Folder,
   ShieldCheck,
+  Star,
   LogOut,
   Menu,
   X
@@ -22,19 +24,22 @@ interface NavItem {
   label: string
   to: string
   icon: React.ComponentType<{ className?: string }>
-  adminOnly?: boolean
+  roles?: UserRole[]
 }
+
+const PARTICIPANT_ROLES: UserRole[] = ['JUNIOR', 'SENIOR', 'ALUMNI']
 
 const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
   { label: 'Find Mentors', to: '/mentors', icon: Search },
-  { label: 'Mentorships', to: '/mentorships', icon: Users },
+  { label: 'Mentorships', to: '/mentorships', icon: Users, roles: PARTICIPANT_ROLES },
   { label: 'Chat', to: '/chat', icon: MessageSquare },
-  { label: 'Schedule', to: '/scheduling', icon: Calendar },
+  { label: 'Schedule', to: '/scheduling', icon: Calendar, roles: PARTICIPANT_ROLES },
+  { label: 'Feedback', to: '/feedback', icon: Star, roles: PARTICIPANT_ROLES },
   { label: 'Forum', to: '/forum', icon: MessagesSquare },
-  { label: 'Goals', to: '/goals', icon: Target },
+  { label: 'Goals', to: '/goals', icon: Target, roles: PARTICIPANT_ROLES },
   { label: 'Files', to: '/files', icon: Folder },
-  { label: 'Admin', to: '/admin', icon: ShieldCheck, adminOnly: true },
+  { label: 'Admin', to: '/admin', icon: ShieldCheck, roles: ['ADMIN'] },
 ]
 
 export function Navbar() {
@@ -48,7 +53,9 @@ export function Navbar() {
 
   if (!user) return null
 
-  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || user.role === 'ADMIN')
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => !item.roles || item.roles.includes(user.role)
+  )
 
   const roleBadges: Record<string, string> = {
     JUNIOR: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
@@ -135,6 +142,7 @@ export function Navbar() {
               <Link
                 key={item.to}
                 to={item.to}
+                aria-current={isActive ? 'page' : undefined}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                   isActive
                     ? 'bg-indigo-50 text-indigo-700 border border-indigo-200/80 shadow-xs'
@@ -164,6 +172,7 @@ export function Navbar() {
                 <Link
                   key={item.to}
                   to={item.to}
+                  aria-current={isActive ? 'page' : undefined}
                   className={`flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition ${
                     isActive
                       ? 'bg-indigo-600 text-white shadow-sm'

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useSocket } from '../context/SocketContext'
+import { useSocket } from '../hooks/useSocket'
 import { notificationService, type NotificationItem } from '../services/notificationService'
 import {
   Bell,

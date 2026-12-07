@@ -1,12 +1,11 @@
 import {
-  createContext,
-  useContext,
   useEffect,
   useReducer,
   useCallback,
   type ReactNode,
 } from 'react'
 import { authService } from '../services/authService'
+import { AuthContext } from './authContextObject'
 import type { AuthState, LoginData, RegisterData, User } from '../types/auth'
 
 // ─── State & Actions ──────────────────────────────────────────────────────────
@@ -42,20 +41,20 @@ const initialState: AuthState = {
   isAuthenticated: false,
 }
 
-// ─── Context ──────────────────────────────────────────────────────────────────
-
-interface AuthContextValue extends AuthState {
-  login: (data: LoginData) => Promise<void>
-  register: (data: RegisterData) => Promise<void>
-  logout: () => void
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null)
-
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState)
+
+  // Listen for 401 unauthorized events from API interceptor without full-page reload
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      localStorage.removeItem('ml_token')
+      dispatch({ type: 'CLEAR_USER' })
+    }
+    window.addEventListener('ml:unauthorized', handleUnauthorized)
+    return () => window.removeEventListener('ml:unauthorized', handleUnauthorized)
+  }, [])
 
   // Hydrate auth state from stored token on mount
   useEffect(() => {
@@ -100,7 +99,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     localStorage.removeItem('ml_token')
     dispatch({ type: 'CLEAR_USER' })
-    window.location.href = '/login'
   }, [])
 
   return (
@@ -108,12 +106,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   )
-}
-
-// ─── Hook ─────────────────────────────────────────────────────────────────────
-
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext)
-  if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>')
-  return ctx
 }

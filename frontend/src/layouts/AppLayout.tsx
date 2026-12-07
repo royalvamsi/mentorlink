@@ -1,12 +1,13 @@
 import { Outlet } from 'react-router-dom'
 import { Navbar } from '../components/Navbar'
 import { ConnectionStatusBanner } from '../components/ConnectionStatusBanner'
+import { ErrorBoundary } from '../components/ui/ErrorBoundary'
 
 /**
  * AppLayout
  *
  * Persistent application layout providing global Navbar, real-time connection
- * banner, and page outlet. Keeps navigation bar mounted across client-side transitions.
+ * banner, error boundary isolation, and page outlet.
  */
 export default function AppLayout() {
   return (
@@ -14,7 +15,9 @@ export default function AppLayout() {
       <Navbar />
       <ConnectionStatusBanner />
       <main className="flex-1">
-        <Outlet />
+        <ErrorBoundary>
+          <Outlet />
+        </ErrorBoundary>
       </main>
     </div>
   )

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { useSocket } from '../context/SocketContext'
-import { useAuth } from '../context/AuthContext'
+import { useSocket } from '../hooks/useSocket'
+import { useAuth } from '../hooks/useAuth'
 
 export function ConnectionStatusBanner() {
   const { isAuthenticated } = useAuth()

@@ -40,7 +40,7 @@ api.interceptors.response.use(
         const hadToken = Boolean(localStorage.getItem('ml_token'))
         if (hadToken) {
           localStorage.removeItem('ml_token')
-          window.location.href = '/login'
+          window.dispatchEvent(new Event('ml:unauthorized'))
         }
       }
     }
