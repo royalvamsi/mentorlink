@@ -1,11 +1,13 @@
-﻿import MentorshipRequest from '../models/MentorshipRequest'
+import MentorshipRequest from '../models/MentorshipRequest'
 import Mentorship from '../models/Mentorship'
 import User from '../models/User'
 import { Types } from 'mongoose'
+import { createNotification } from './notification.service'
+import { AppError } from '../utils/AppError'
 
-export class MentorshipServiceError extends Error {
-  constructor(public readonly statusCode: number, message: string) {
-    super(message)
+export class MentorshipServiceError extends AppError {
+  constructor(statusCode: number, message: string, code?: string) {
+    super(statusCode, message, true, code)
     this.name = 'MentorshipServiceError'
   }
 }
@@ -13,8 +15,8 @@ export class MentorshipServiceError extends Error {
 export async function sendRequest(menteeId: string, mentorId: string, message?: string) {
   if (menteeId === mentorId) throw new MentorshipServiceError(400, 'You cannot send a mentorship request to yourself')
 
-  const mentor = await User.findById(mentorId)
-  if (!mentor || !['SENIOR', 'ALUMNI'].includes(mentor.role)) {
+  const mentor = await User.findById(mentorId).select('role isActive')
+  if (!mentor || !['SENIOR', 'ALUMNI'].includes(mentor.role) || mentor.isActive === false) {
     throw new MentorshipServiceError(404, 'Mentor not found')
   }
 
@@ -39,6 +41,16 @@ export async function sendRequest(menteeId: string, mentorId: string, message?: 
     mentorId: new Types.ObjectId(mentorId),
     message,
   })
+
+  await createNotification(
+    mentorId,
+    'MENTORSHIP_REQUEST',
+    'New Mentorship Request',
+    'A student has requested mentorship with you.',
+    '/mentorships',
+    { requestId: req.id, menteeId }
+  ).catch((err) => console.error('[Mentorship] Notification error:', err))
+
   return req
 }
 
@@ -66,6 +78,16 @@ export async function acceptRequest(mentorId: string, requestId: string) {
     mentorId: req.mentorId,
     requestId: req._id,
   })
+
+  await createNotification(
+    req.menteeId.toString(),
+    'REQUEST_ACCEPTED',
+    'Mentorship Request Accepted',
+    'Your mentorship request has been accepted! You can now start messaging and booking sessions.',
+    '/mentorships',
+    { requestId: req.id, mentorshipId: mentorship.id }
+  ).catch((err) => console.error('[Mentorship] Accept notification error:', err))
+
   return { request: req, mentorship }
 }
 
@@ -76,6 +98,16 @@ export async function rejectRequest(mentorId: string, requestId: string) {
   if (req.status !== 'PENDING') throw new MentorshipServiceError(400, 'Request is no longer pending')
   req.status = 'REJECTED'
   await req.save()
+
+  await createNotification(
+    req.menteeId.toString(),
+    'REQUEST_DECLINED',
+    'Mentorship Request Declined',
+    'Your mentorship request was declined.',
+    '/mentorships',
+    { requestId: req.id }
+  ).catch((err) => console.error('[Mentorship] Reject notification error:', err))
+
   return req
 }
 

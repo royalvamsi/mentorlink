@@ -30,9 +30,10 @@ export const openApiSpec = {
       ErrorResponse: {
         type: 'object',
         properties: {
-          success: { type: 'boolean', example: false },
-          message: { type: 'string', example: 'Detailed error message' },
+          status: { type: 'string', example: 'error' },
           code: { type: 'string', example: 'BAD_REQUEST' },
+          message: { type: 'string', example: 'Detailed error message' },
+          requestId: { type: 'string', example: 'a1b2c3d4-...' },
         },
       },
       User: {
@@ -240,11 +241,14 @@ export const openApiSpec = {
     },
     '/api/chat/conversations/{id}/messages': {
       get: {
-        summary: 'Get paginated message history for a conversation',
+        summary: 'Get paginated message history (or delta after timestamp) for a conversation',
         tags: ['Chat'],
         security: [{ BearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'page', in: 'query', required: false, schema: { type: 'integer', default: 1 } },
+          { name: 'limit', in: 'query', required: false, schema: { type: 'integer', default: 30, maximum: 100 } },
+          { name: 'after', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
         ],
         responses: {
           200: { description: 'Message history' },
@@ -252,7 +256,7 @@ export const openApiSpec = {
         },
       },
     },
-    '/api/chat/unread-counts': {
+    '/api/chat/unread': {
       get: {
         summary: 'Get unread message counts across all conversations via MongoDB aggregation',
         tags: ['Chat'],
@@ -314,6 +318,18 @@ export const openApiSpec = {
         },
       },
     },
+    '/api/files/upload': {
+      post: {
+        summary: 'Upload file to persistent S3-compatible or local storage',
+        tags: ['Files'],
+        security: [{ BearerAuth: [] }],
+        responses: {
+          201: { description: 'File uploaded and persisted' },
+          400: { description: 'Invalid file type or metadata' },
+          413: { description: 'File exceeds 10 MB limit' },
+        },
+      },
+    },
     '/api/files/{id}/ticket': {
       post: {
         summary: 'Generate single-use 60-second download ticket',
@@ -328,7 +344,7 @@ export const openApiSpec = {
         },
       },
     },
-    '/api/files/{id}/download': {
+    '/api/files/download/{id}': {
       get: {
         summary: 'Download file via single-use ticket or Bearer header',
         tags: ['Files'],
@@ -353,16 +369,59 @@ export const openApiSpec = {
         },
       },
     },
-    '/api/admin/users/{id}/toggle-status': {
+    '/api/admin/users/{id}/status': {
       patch: {
-        summary: 'Suspend or reactivate user account (Admin only)',
+        summary: 'Suspend or reactivate user account (Admin only, audited)',
+        tags: ['Admin'],
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['isActive'],
+                properties: { isActive: { type: 'boolean' } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Account status updated, sessions invalidated, AuditLog recorded' },
+          400: { description: 'Self-suspension or last active admin blocked' },
+        },
+      },
+    },
+    '/api/admin/users/{id}/role': {
+      patch: {
+        summary: 'Update user role (Admin only, concurrency-safe & audited)',
         tags: ['Admin'],
         security: [{ BearerAuth: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
         ],
         responses: {
-          200: { description: 'Account status toggled and active sockets disconnected' },
+          200: { description: 'Role updated, sessions revoked, AuditLog recorded' },
+          400: { description: 'Self-demotion or last active admin demotion blocked' },
+        },
+      },
+    },
+    '/api/admin/audit-logs': {
+      get: {
+        summary: 'Retrieve paginated immutable administrative audit logs (Admin only)',
+        tags: ['Admin'],
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'action', in: 'query', required: false, schema: { type: 'string' } },
+          { name: 'page', in: 'query', required: false, schema: { type: 'integer', default: 1 } },
+          { name: 'pageSize', in: 'query', required: false, schema: { type: 'integer', default: 25 } },
+        ],
+        responses: {
+          200: { description: 'Paginated audit log entries' },
+          403: { description: 'Admin role required' },
         },
       },
     },

@@ -1,6 +1,7 @@
 import Profile from '../models/Profile'
 import User from '../models/User'
 import { Types } from 'mongoose'
+import { AppError } from '../utils/AppError'
 
 export interface MentorFilter {
   search?: string
@@ -89,15 +90,11 @@ export async function getMentors(filter: MentorFilter): Promise<{ mentors: Mento
 
 export async function getMentorById(userId: string): Promise<MentorListing> {
   if (!Types.ObjectId.isValid(userId)) {
-    const e = new Error('Invalid mentor ID') as Error & { statusCode: number }
-    e.statusCode = 400
-    throw e
+    throw new AppError(400, 'Invalid mentor ID', true, 'INVALID_ID')
   }
   const user = await User.findById(userId).select('_id name role')
   if (!user || !['SENIOR', 'ALUMNI'].includes(user.role)) {
-    const e = new Error('Mentor not found') as Error & { statusCode: number }
-    e.statusCode = 404
-    throw e
+    throw new AppError(404, 'Mentor not found', true, 'NOT_FOUND')
   }
   const profile = await Profile.findOne({ userId: new Types.ObjectId(userId) }).lean()
   return {

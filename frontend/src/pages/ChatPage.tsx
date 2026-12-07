@@ -31,6 +31,9 @@ export default function ChatPage() {
   const activeConvRef = useRef<Conversation | null>(null)
   activeConvRef.current = activeConv
 
+  const messagesRef = useRef<Message[]>([])
+  messagesRef.current = messages
+
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -119,29 +122,42 @@ export default function ChatPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, typingUser])
 
-  // ─── Stable Socket Event Listeners ──────────────────────────────────────────
+  // ─── Stable Socket Event Listeners & Reconnect Recovery ───────────────────
   useEffect(() => {
     if (!socket) return
+
+    const mergeIncomingMessage = (incoming: Message) => {
+      setMessages((prev) => {
+        const idx = prev.findIndex(
+          (m) =>
+            m._id === incoming._id ||
+            (incoming.clientMessageId && m.clientMessageId === incoming.clientMessageId)
+        )
+        if (idx >= 0) {
+          const updated = [...prev]
+          updated[idx] = { ...incoming, deliveryStatus: 'sent' }
+          return updated
+        }
+        return [...prev, { ...incoming, deliveryStatus: 'sent' }]
+      })
+    }
 
     const handleReceiveMessage = (msg: Message) => {
       const currentActive = activeConvRef.current
 
       if (currentActive && msg.conversationId === currentActive._id) {
-        setMessages((prev) => {
-          if (prev.some((m) => m._id === msg._id)) return prev
-          return [...prev, msg]
-        })
-        chatService.markRead(currentActive._id).catch(() => {})
-        socket.emit('mark_read', currentActive._id)
+        mergeIncomingMessage(msg)
+        if (typeof msg.senderId === 'object' ? msg.senderId._id !== user?.id : msg.senderId !== user?.id) {
+          chatService.markRead(currentActive._id).catch(() => {})
+          socket.emit('mark_read', currentActive._id)
+        }
       } else {
-        // Increment unread count for other conversations
         setUnreadCounts((prev) => ({
           ...prev,
           [msg.conversationId]: (prev[msg.conversationId] || 0) + 1,
         }))
       }
 
-      // Update last message in conversation list
       setConversations((prev) =>
         prev.map((c) =>
           c._id === msg.conversationId
@@ -149,6 +165,30 @@ export default function ChatPage() {
             : c
         )
       )
+    }
+
+    const handleReconnectSync = () => {
+      const currentActive = activeConvRef.current
+      if (!currentActive) return
+      socket.emit('join_conversation', currentActive._id)
+      const persisted = messagesRef.current.filter((m) => m.deliveryStatus !== 'failed' && !m._id.startsWith('temp_'))
+      const latestTimestamp = persisted.length > 0 ? persisted[persisted.length - 1]?.createdAt : undefined
+      chatService
+        .getMessages(currentActive._id, 1, 100, latestTimestamp)
+        .then((missed) => {
+          for (const msg of missed) {
+            mergeIncomingMessage(msg)
+          }
+          if (missed.length > 0) {
+            chatService.markRead(currentActive._id).catch(() => {})
+            socket.emit('mark_read', currentActive._id)
+          }
+        })
+        .catch(() => {})
+    }
+
+    const handleSocketError = (payload?: { message?: string }) => {
+      if (payload?.message) setErrorBanner(payload.message)
     }
 
     const handleUserTyping = (data: { userId: string; conversationId: string }) => {
@@ -178,20 +218,69 @@ export default function ChatPage() {
       }
     }
 
+    socket.on('connect', handleReconnectSync)
     socket.on('receive_message', handleReceiveMessage)
     socket.on('user_typing', handleUserTyping)
     socket.on('user_stop_typing', handleUserStopTyping)
     socket.on('messages_read', handleMessagesRead)
+    socket.on('error', handleSocketError)
 
     return () => {
+      socket.off('connect', handleReconnectSync)
       socket.off('receive_message', handleReceiveMessage)
       socket.off('user_typing', handleUserTyping)
       socket.off('user_stop_typing', handleUserStopTyping)
       socket.off('messages_read', handleMessagesRead)
+      socket.off('error', handleSocketError)
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
     }
   }, [socket, user?.id])
 
-  // ─── Input & Typing Handlers ────────────────────────────────────────────────
+  // ─── Input & Reliable Delivery Handlers ───────────────────────────────────
+  function createClientMessageId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  }
+
+  function dispatchWithAck(conversationId: string, content: string, clientMessageId: string) {
+    if (!socket || !socket.connected) {
+      setMessages((prev) =>
+        prev.map((m) => (m.clientMessageId === clientMessageId ? { ...m, deliveryStatus: 'failed' } : m))
+      )
+      setErrorBanner('Not connected to chat. Message marked failed — retry when online.')
+      return
+    }
+
+    socket
+      .timeout(8000)
+      .emit(
+        'send_message',
+        { conversationId, content, clientMessageId },
+        (err: Error | null, ack?: { ok: boolean; message?: Message; error?: string }) => {
+          if (err || !ack?.ok) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.clientMessageId === clientMessageId ? { ...m, deliveryStatus: 'failed' } : m
+              )
+            )
+            if (ack?.error) setErrorBanner(ack.error)
+            return
+          }
+          if (ack.message) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.clientMessageId === clientMessageId
+                  ? { ...ack.message!, deliveryStatus: 'sent' }
+                  : m
+              )
+            )
+          }
+        }
+      )
+  }
+
   function handleInputChange(value: string) {
     setInput(value)
     if (activeConv && socket && isConnected) {
@@ -206,18 +295,39 @@ export default function ChatPage() {
   async function handleSendMessage(e?: React.FormEvent) {
     if (e) e.preventDefault()
     const content = input.trim()
-    if (!content || !activeConv || !socket || sendingMsg) return
+    if (!content || !activeConv || !socket || sendingMsg || !user?.id) return
+
+    const clientMessageId = createClientMessageId()
+    const optimisticMsg: Message = {
+      _id: `temp_${clientMessageId}`,
+      clientMessageId,
+      conversationId: activeConv._id,
+      senderId: user.id,
+      content,
+      readBy: [user.id],
+      createdAt: new Date().toISOString(),
+      deliveryStatus: 'sending',
+    }
 
     setSendingMsg(true)
+    setMessages((prev) => [...prev, optimisticMsg])
+    setInput('')
     try {
-      socket.emit('send_message', { conversationId: activeConv._id, content })
       socket.emit('stop_typing', activeConv._id)
-      setInput('')
-    } catch {
-      setErrorBanner('Failed to send message.')
+      dispatchWithAck(activeConv._id, content, clientMessageId)
     } finally {
       setSendingMsg(false)
     }
+  }
+
+  function handleRetryMessage(failedMsg: Message) {
+    const cid = failedMsg.clientMessageId || createClientMessageId()
+    setMessages((prev) =>
+      prev.map((m) =>
+        m === failedMsg ? { ...m, clientMessageId: cid, deliveryStatus: 'sending' } : m
+      )
+    )
+    dispatchWithAck(failedMsg.conversationId, failedMsg.content, cid)
   }
 
   function getOtherParticipant(conv: Conversation) {
@@ -280,6 +390,7 @@ export default function ChatPage() {
                 otherUserId={activeOther._id}
                 typingUserName={typingUser ? activeOther.name : null}
                 messagesEndRef={messagesEndRef}
+                onRetryMessage={handleRetryMessage}
               />
 
               <ChatInput

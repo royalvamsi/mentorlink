@@ -35,9 +35,33 @@ export interface AdminStats {
   roleBreakdown: { _id: string; count: number }[]
 }
 
+export interface AuditLogEntry {
+  _id: string
+  actorId: { _id: string; name: string; email: string; role: string } | null
+  actorRole: string
+  action: string
+  targetType: string
+  targetId: string
+  correlationId?: string
+  metadata?: Record<string, unknown>
+  createdAt: string
+}
+
 export const adminService = {
   async getStats(): Promise<AdminStats> {
     const res = await api.get<{ status: string; data: AdminStats }>('/api/admin/stats')
+    return res.data.data
+  },
+  async getAuditLogs(
+    page = 1,
+    action?: string
+  ): Promise<{ logs: AuditLogEntry[]; total: number; page: number; totalPages: number }> {
+    const res = await api.get<{
+      status: string
+      data: { logs: AuditLogEntry[]; total: number; page: number; totalPages: number }
+    }>('/api/admin/audit-logs', {
+      params: { page, ...(action ? { action } : {}) },
+    })
     return res.data.data
   },
   async getReports(status?: string, page = 1): Promise<{ reports: Report[]; total: number; totalPages: number }> {

@@ -10,6 +10,7 @@ interface ChatMessageAreaProps {
   otherUserId?: string
   typingUserName?: string | null
   messagesEndRef: React.RefObject<HTMLDivElement | null>
+  onRetryMessage?: (msg: Message) => void
 }
 
 export const ChatMessageArea: React.FC<ChatMessageAreaProps> = ({
@@ -19,6 +20,7 @@ export const ChatMessageArea: React.FC<ChatMessageAreaProps> = ({
   otherUserId,
   typingUserName,
   messagesEndRef,
+  onRetryMessage,
 }) => {
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
@@ -38,10 +40,11 @@ export const ChatMessageArea: React.FC<ChatMessageAreaProps> = ({
       ) : (
         messages.map((msg) => (
           <MessageBubble
-            key={msg._id}
+            key={msg.clientMessageId || msg._id}
             msg={msg}
             currentUserId={currentUserId}
             otherUserId={otherUserId}
+            onRetry={onRetryMessage}
           />
         ))
       )}

@@ -1,9 +1,10 @@
 import { Post, Comment, type PostCategory } from '../models/Forum'
 import { Types } from 'mongoose'
+import { AppError } from '../utils/AppError'
 
-export class ForumError extends Error {
-  constructor(public readonly statusCode: number, message: string) {
-    super(message)
+export class ForumError extends AppError {
+  constructor(statusCode: number, message: string, code?: string) {
+    super(statusCode, message, true, code)
     this.name = 'ForumError'
   }
 }

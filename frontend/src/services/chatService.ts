@@ -1,4 +1,4 @@
-﻿import { api } from './authService'
+import { api } from './authService'
 
 export interface ConversationUser {
   _id: string
@@ -15,13 +15,17 @@ export interface Conversation {
   updatedAt: string
 }
 
+export type MessageDeliveryStatus = 'sending' | 'sent' | 'failed'
+
 export interface Message {
   _id: string
+  clientMessageId?: string
   conversationId: string
   senderId: ConversationUser | string
   content: string
   readBy: string[]
   createdAt: string
+  deliveryStatus?: MessageDeliveryStatus
 }
 
 export const chatService = {
@@ -33,8 +37,16 @@ export const chatService = {
     const res = await api.get<{ status: string; data: Conversation[] }>('/api/chat/conversations')
     return res.data.data
   },
-  async getMessages(conversationId: string, page = 1): Promise<Message[]> {
-    const res = await api.get<{ status: string; data: Message[] }>(`/api/chat/conversations/${conversationId}/messages`, { params: { page } })
+  async getMessages(
+    conversationId: string,
+    page = 1,
+    limit = 30,
+    after?: string
+  ): Promise<Message[]> {
+    const res = await api.get<{ status: string; data: Message[] }>(
+      `/api/chat/conversations/${conversationId}/messages`,
+      { params: { page, limit, ...(after ? { after } : {}) } }
+    )
     return res.data.data
   },
   async markRead(conversationId: string): Promise<void> {

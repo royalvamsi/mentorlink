@@ -1,4 +1,5 @@
 import mongoose, { type ClientSession } from 'mongoose'
+import { AppError } from './AppError'
 
 /**
  * Determines whether the active Mongoose connection supports multi-document
@@ -20,6 +21,11 @@ export function supportsTransactions(): boolean {
   )
 }
 
+function isStandaloneFallbackAllowed(): boolean {
+  const envName = process.env['NODE_ENV'] ?? 'development'
+  return envName === 'development' || envName === 'test'
+}
+
 function isUnsupportedTransactionError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false
   const message = 'message' in err && typeof err.message === 'string' ? err.message : ''
@@ -33,14 +39,20 @@ function isUnsupportedTransactionError(err: unknown): boolean {
 
 /**
  * Executes `work` inside a MongoDB multi-document transaction when connected to a
- * replica set / mongos. If the deployment is standalone (e.g. unit tests or local
- * non-RS mongod), executes `work(null)` using atomic single-doc operations +
- * compensating fallback.
+ * replica set / mongos. In production, a transaction-capable deployment is mandatory
+ * (never silently falls back to compensating rollbacks). Standalone fallback is restricted
+ * strictly to explicit `development` or `test` environments.
  */
 export async function withOptionalTransaction<T>(
   work: (session: ClientSession | null) => Promise<T>
 ): Promise<{ result: T; usedTransaction: boolean }> {
   if (!supportsTransactions()) {
+    if (!isStandaloneFallbackAllowed()) {
+      throw new AppError(
+        503,
+        'MongoDB multi-document ACID transactions are required in production (replica set or sharded cluster required)'
+      )
+    }
     const result = await work(null)
     return { result, usedTransaction: false }
   }
@@ -54,6 +66,12 @@ export async function withOptionalTransaction<T>(
     return { result, usedTransaction: true }
   } catch (err) {
     if (isUnsupportedTransactionError(err)) {
+      if (!isStandaloneFallbackAllowed()) {
+        throw new AppError(
+          503,
+          'MongoDB multi-document ACID transactions are required in production (replica set or sharded cluster required)'
+        )
+      }
       const result = await work(null)
       return { result, usedTransaction: false }
     }

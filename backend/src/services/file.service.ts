@@ -2,10 +2,7 @@ import SharedFile from '../models/SharedFile'
 import Mentorship from '../models/Mentorship'
 import Conversation from '../models/Conversation'
 import { Types } from 'mongoose'
-import fs from 'fs'
-import path from 'path'
 import crypto from 'crypto'
-import { UPLOAD_DIR } from '../config/upload'
 import type { FileCategory } from '../models/SharedFile'
 import { AppError } from '../utils/AppError'
 import { fileStorage } from './storage.service'
@@ -114,17 +111,25 @@ export async function saveFile(
     }
   }
 
-  return SharedFile.create({
-    uploaderId: new Types.ObjectId(uploaderId),
-    mentorshipId: mentorshipId ? new Types.ObjectId(mentorshipId) : undefined,
-    conversationId: conversationId ? new Types.ObjectId(conversationId) : undefined,
-    originalName: file.originalname,
-    storedName: file.filename,
-    mimeType: file.mimetype,
-    size: file.size,
-    category,
-    description,
-  })
+  const stored = await fileStorage.save(file, uploaderId)
+
+  try {
+    return await SharedFile.create({
+      uploaderId: new Types.ObjectId(uploaderId),
+      mentorshipId: mentorshipId ? new Types.ObjectId(mentorshipId) : undefined,
+      conversationId: conversationId ? new Types.ObjectId(conversationId) : undefined,
+      originalName: file.originalname,
+      storedName: stored.storedName,
+      mimeType: file.mimetype,
+      size: stored.size,
+      category,
+      description,
+    })
+  } catch (err) {
+    // Roll back persisted blob if DB write fails to avoid orphaned storage objects
+    await fileStorage.delete(stored.storedName).catch(() => {})
+    throw err
+  }
 }
 
 export async function listFiles(userId: string, mentorshipId?: string) {

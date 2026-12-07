@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from 'express'
 import fs from 'fs'
-import path from 'path'
 import {
   saveFile,
   listFiles,
@@ -12,8 +11,8 @@ import {
   validateAndConsumeTicket,
   FileError,
 } from '../services/file.service'
+import { fileStorage, sanitizeContentDispositionFilename } from '../services/storage.service'
 import { validateUserStatus } from '../middleware/verifyToken'
-import { UPLOAD_DIR } from '../config/upload'
 import type { FileCategory } from '../models/SharedFile'
 
 function handleErr(err: unknown, res: Response, next: NextFunction): void {
@@ -132,18 +131,38 @@ export async function downloadFile(req: Request, res: Response, next: NextFuncti
       return
     }
 
-    // Prevent path traversal by strictly constraining resolved file path inside UPLOAD_DIR
-    const safeStoredName = path.basename(file.storedName)
-    const uploadRoot = path.resolve(UPLOAD_DIR)
-    const filePath = path.resolve(uploadRoot, safeStoredName)
-    if (!filePath.startsWith(uploadRoot + path.sep) || !fs.existsSync(filePath)) {
+    const safeOriginalName = sanitizeContentDispositionFilename(file.originalName)
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+
+    if (
+      process.env['STORAGE_REDIRECT_SIGNED_URLS'] === 'true' &&
+      fileStorage.getProviderName() === 's3'
+    ) {
+      const signedUrl = await fileStorage.getDownloadUrl(file.storedName, safeOriginalName, 180)
+      if (signedUrl) {
+        await incrementDownload(String(file._id))
+        res.redirect(302, signedUrl)
+        return
+      }
+    }
+
+    const stream = await fileStorage.getDownloadStream(file.storedName)
+    if (!stream) {
       res.status(404).json({ status: 'error', message: 'File binary not found on storage' })
       return
     }
 
     await incrementDownload(String(file._id))
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.download(filePath, path.basename(file.originalName))
+    res.setHeader('Content-Type', file.mimeType || 'application/octet-stream')
+    res.setHeader('Content-Disposition', `attachment; filename="${safeOriginalName}"`)
+    stream.on('error', (streamErr) => {
+      if (!res.headersSent) {
+        next(streamErr)
+      } else {
+        res.destroy(streamErr)
+      }
+    })
+    stream.pipe(res)
   } catch (err) {
     handleErr(err, res, next)
   }

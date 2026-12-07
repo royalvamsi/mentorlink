@@ -1,17 +1,20 @@
 import { Schema, model, Document, Types } from 'mongoose'
 
-export type NotificationType =
-  | 'MENTORSHIP_REQUEST'
-  | 'REQUEST_ACCEPTED'
-  | 'REQUEST_DECLINED'
-  | 'BOOKING_CONFIRMED'
-  | 'BOOKING_CANCELLED'
-  | 'BOOKING_REMINDER'
-  | 'NEW_MESSAGE'
-  | 'FEEDBACK_RECEIVED'
-  | 'GOAL_COMPLETED'
-  | 'FORUM_REPLY'
-  | 'SYSTEM'
+export const NOTIFICATION_TYPES = [
+  'MENTORSHIP_REQUEST',
+  'REQUEST_ACCEPTED',
+  'REQUEST_DECLINED',
+  'BOOKING_CONFIRMED',
+  'BOOKING_CANCELLED',
+  'BOOKING_REMINDER',
+  'NEW_MESSAGE',
+  'FEEDBACK_RECEIVED',
+  'GOAL_COMPLETED',
+  'FORUM_REPLY',
+  'SYSTEM',
+] as const
+
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number]
 
 export interface INotification extends Document {
   userId: Types.ObjectId      // recipient
@@ -28,7 +31,7 @@ export interface INotification extends Document {
 const notificationSchema = new Schema<INotification>(
   {
     userId:  { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    type:    { type: String, required: true },
+    type:    { type: String, enum: NOTIFICATION_TYPES, required: true },
     title:   { type: String, required: true, trim: true, maxlength: 200 },
     body:    { type: String, required: true, trim: true, maxlength: 500 },
     read:    { type: Boolean, default: false, index: true },

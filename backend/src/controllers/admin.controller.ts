@@ -4,6 +4,7 @@ import {
   listUsers, updateUserRole, patchUserStatus, removePost, removeComment,
   getAdminStats, AdminError,
 } from '../services/admin.service'
+import { getAuditLogs } from '../services/audit.service'
 import type { ReportReason, ReportStatus, ReportTargetType } from '../models/Report'
 
 function handleErr(err: unknown, res: Response, next: NextFunction): void {
@@ -38,7 +39,13 @@ export async function patchReport(req: Request, res: Response, next: NextFunctio
   try {
     const { status, resolutionNote } = req.body as { status?: ReportStatus; resolutionNote?: string }
     if (!status) { res.status(400).json({ status: 'error', message: 'status required' }); return }
-    const data = await resolveReport(req.params['id'] as string, req.user!.userId, status, resolutionNote)
+    const data = await resolveReport(
+      req.params['id'] as string,
+      req.user!.userId,
+      status,
+      resolutionNote,
+      req.id
+    )
     res.status(200).json({ status: 'success', data })
   } catch (err) { handleErr(err, res, next) }
 }
@@ -55,7 +62,7 @@ export async function patchUserRole(req: Request, res: Response, next: NextFunct
   try {
     const { role } = req.body as { role?: string }
     if (!role) { res.status(400).json({ status: 'error', message: 'role required' }); return }
-    const data = await updateUserRole(req.user!.userId, req.params['id'] as string, role)
+    const data = await updateUserRole(req.user!.userId, req.params['id'] as string, role, req.id)
     res.status(200).json({ status: 'success', data: { id: data._id, name: data.name, role: data.role } })
   } catch (err) { handleErr(err, res, next) }
 }
@@ -67,7 +74,12 @@ export async function patchUserStatusCtrl(req: Request, res: Response, next: Nex
       res.status(400).json({ status: 'error', message: 'isActive (boolean) required' })
       return
     }
-    const data = await patchUserStatus(req.user!.userId, req.params['id'] as string, isActive)
+    const data = await patchUserStatus(
+      req.user!.userId,
+      req.params['id'] as string,
+      isActive,
+      req.id
+    )
     res.status(200).json({
       status: 'success',
       data: { id: data._id, name: data.name, email: data.email, role: data.role, isActive: data.isActive },
@@ -75,17 +87,16 @@ export async function patchUserStatusCtrl(req: Request, res: Response, next: Nex
   } catch (err) { handleErr(err, res, next) }
 }
 
-
 export async function deletePost(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await removePost(req.params['id'] as string)
+    await removePost(req.params['id'] as string, req.user!.userId, req.id)
     res.status(200).json({ status: 'success', message: 'Post removed' })
   } catch (err) { handleErr(err, res, next) }
 }
 
 export async function deleteComment(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await removeComment(req.params['id'] as string)
+    await removeComment(req.params['id'] as string, req.user!.userId, req.id)
     res.status(200).json({ status: 'success', message: 'Comment removed' })
   } catch (err) { handleErr(err, res, next) }
 }
@@ -93,6 +104,26 @@ export async function deleteComment(req: Request, res: Response, next: NextFunct
 export async function adminStats(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const data = await getAdminStats()
+    res.status(200).json({ status: 'success', data })
+  } catch (err) { handleErr(err, res, next) }
+}
+
+export async function listAuditLogs(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { action, actorId, targetType, page, pageSize } = req.query as {
+      action?: string
+      actorId?: string
+      targetType?: string
+      page?: string
+      pageSize?: string
+    }
+    const data = await getAuditLogs({
+      action,
+      actorId,
+      targetType,
+      page: page ? Number(page) : 1,
+      pageSize: pageSize ? Number(pageSize) : 25,
+    })
     res.status(200).json({ status: 'success', data })
   } catch (err) { handleErr(err, res, next) }
 }

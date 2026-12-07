@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { adminService, type Report, type AdminUser, type AdminStats as AdminStatsType, type ReportStatus } from '../services/adminService'
+import { adminService, type Report, type AdminUser, type AdminStats as AdminStatsType, type ReportStatus, type AuditLogEntry } from '../services/adminService'
 import {
   ShieldAlert,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
 import { AdminStats } from '../components/admin/AdminStats'
 import { AdminReportList } from '../components/admin/AdminReportList'
 import { AdminUserTable } from '../components/admin/AdminUserTable'
+import { AdminAuditLogList } from '../components/admin/AdminAuditLogList'
 
 // ADMIN is excluded from the self-service role dropdown — ADMIN promotion
 // must only happen via an explicit elevated action to prevent accidental escalation.
@@ -27,7 +28,7 @@ function fmt(d: string) {
   return new Date(d).toLocaleDateString([], { dateStyle: 'medium' })
 }
 
-type Tab = 'overview' | 'reports' | 'users'
+type Tab = 'overview' | 'reports' | 'users' | 'audit'
 
 export default function AdminPage() {
   const { user } = useAuth()
@@ -36,6 +37,11 @@ export default function AdminPage() {
   const [stats, setStats] = useState<AdminStatsType | null>(null)
   const [reports, setReports] = useState<Report[]>([])
   const [users, setUsers] = useState<AdminUser[]>([])
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([])
+  const [auditActionFilter, setAuditActionFilter] = useState('')
+  const [auditPage, setAuditPage] = useState(1)
+  const [auditTotalPages, setAuditTotalPages] = useState(1)
+  const [pendingAdminElevationUserId, setPendingAdminElevationUserId] = useState<string | null>(null)
   const [reportFilter, setReportFilter] = useState('')
   const [userSearch, setUserSearch] = useState('')
   const [loading, setLoading] = useState(false)
@@ -56,8 +62,18 @@ export default function AdminPage() {
     } else if (tab === 'users') {
       setLoading(true)
       adminService.getUsers(1, userSearch || undefined).then((d) => setUsers(d.users)).catch(() => setError('Failed to load users')).finally(() => setLoading(false))
+    } else if (tab === 'audit') {
+      setLoading(true)
+      adminService
+        .getAuditLogs(auditPage, auditActionFilter || undefined)
+        .then((d) => {
+          setAuditLogs(d.logs)
+          setAuditTotalPages(d.totalPages)
+        })
+        .catch(() => setError('Failed to load audit logs'))
+        .finally(() => setLoading(false))
     }
-  }, [user?.role, tab, reportFilter, userSearch])
+  }, [user?.role, tab, reportFilter, userSearch, auditPage, auditActionFilter])
 
   async function handleResolve(id: string, status: ReportStatus) {
     setError('')
@@ -71,21 +87,26 @@ export default function AdminPage() {
     }
   }
 
-  async function handleRoleChange(userId: string, role: string) {
+  async function executeRoleChange(userId: string, role: string) {
     setError('')
     setSuccess('')
-    // Prevent promotion to ADMIN via the dropdown — safety guard
-    if (role === 'ADMIN') {
-      setError('ADMIN promotion is restricted. Use the dedicated admin elevation flow.')
-      return
-    }
     try {
       await adminService.updateUserRole(userId, role)
       setUsers((prev) => prev.map((u) => (u._id === userId ? { ...u, role } : u)))
-      setSuccess('User role successfully updated. Their next login will reflect the change.')
-    } catch {
-      setError('Failed to update role')
+      setPendingAdminElevationUserId(null)
+      setSuccess('User role successfully updated. Active sessions were revoked and recorded in Audit Logs.')
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+      setError(msg ?? 'Failed to update role')
     }
+  }
+
+  async function handleRoleChange(userId: string, role: string) {
+    if (role === 'ADMIN') {
+      setPendingAdminElevationUserId(userId)
+      return
+    }
+    await executeRoleChange(userId, role)
   }
 
   async function handleToggleStatus(userId: string, currentlyActive: boolean) {
@@ -136,7 +157,7 @@ export default function AdminPage() {
 
         {/* Tab Controls */}
         <div className="flex gap-2 mb-6 border-b border-slate-200 pb-3 flex-wrap">
-          {(['overview', 'reports', 'users'] as Tab[]).map((t) => (
+          {(['overview', 'reports', 'users', 'audit'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -146,10 +167,37 @@ export default function AdminPage() {
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
-              {t}
+              {t === 'audit' ? 'Audit Logs' : t}
             </button>
           ))}
         </div>
+
+        {/* Explicit Admin Elevation Confirmation Banner */}
+        {pendingAdminElevationUserId && (
+          <div className="mb-4 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center justify-between gap-3 flex-wrap">
+            <span>
+              Confirm elevating user{' '}
+              <strong className="font-mono">{pendingAdminElevationUserId}</strong> to{' '}
+              <strong>ADMIN</strong>? This action grants full administrative access and is audited.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => executeRoleChange(pendingAdminElevationUserId, 'ADMIN')}
+                className="px-3 py-1.5 rounded-xl bg-purple-700 text-white font-bold hover:bg-purple-800"
+              >
+                Confirm Promotion
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingAdminElevationUserId(null)}
+                className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 font-semibold"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Overview Tab */}
         {tab === 'overview' && stats && (
@@ -183,6 +231,22 @@ export default function AdminPage() {
             onToggleStatus={handleToggleStatus}
             assignableRoles={ASSIGNABLE_ROLES}
             allRoles={ALL_ROLES}
+            formatDate={fmt}
+          />
+        )}
+        {/* Audit Logs Tab */}
+        {tab === 'audit' && (
+          <AdminAuditLogList
+            logs={auditLogs}
+            loading={loading}
+            actionFilter={auditActionFilter}
+            onFilterChange={(action) => {
+              setAuditActionFilter(action)
+              setAuditPage(1)
+            }}
+            page={auditPage}
+            totalPages={auditTotalPages}
+            onPageChange={setAuditPage}
             formatDate={fmt}
           />
         )}

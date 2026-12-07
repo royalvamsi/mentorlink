@@ -2,10 +2,11 @@ import Conversation from '../models/Conversation'
 import Message from '../models/Message'
 import User from '../models/User'
 import { Types } from 'mongoose'
+import { AppError } from '../utils/AppError'
 
-export class ChatServiceError extends Error {
-  constructor(public readonly statusCode: number, message: string) {
-    super(message)
+export class ChatServiceError extends AppError {
+  constructor(statusCode: number, message: string, code?: string) {
+    super(statusCode, message, true, code)
     this.name = 'ChatServiceError'
   }
 }
@@ -46,7 +47,13 @@ export async function getMyConversations(userId: string) {
     .lean()
 }
 
-export async function getMessages(conversationId: string, userId: string, page = 1, limit = 30) {
+export async function getMessages(
+  conversationId: string,
+  userId: string,
+  page = 1,
+  limit = 30,
+  after?: string
+) {
   if (!Types.ObjectId.isValid(conversationId)) {
     throw new ChatServiceError(400, 'Invalid conversation ID')
   }
@@ -55,40 +62,141 @@ export async function getMessages(conversationId: string, userId: string, page =
   const isParticipant = conversation.participants.some((p) => p.toString() === userId)
   if (!isParticipant) throw new ChatServiceError(403, 'Access denied')
 
-  const skip = (page - 1) * limit
+  const safeLimit = Math.min(Math.max(1, Number.isFinite(limit) ? limit : 30), 100)
+  const safePage = Math.max(1, Number.isFinite(page) ? page : 1)
+
+  if (after) {
+    const afterDate = new Date(after)
+    if (Number.isNaN(afterDate.getTime())) {
+      throw new ChatServiceError(400, 'Invalid "after" timestamp filter')
+    }
+    return Message.find({
+      conversationId: new Types.ObjectId(conversationId),
+      createdAt: { $gt: afterDate },
+    })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(safeLimit)
+      .populate('senderId', 'name role')
+      .lean()
+  }
+
+  const skip = (safePage - 1) * safeLimit
   const messages = await Message.find({ conversationId: new Types.ObjectId(conversationId) })
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .skip(skip)
-    .limit(limit)
+    .limit(safeLimit)
     .populate('senderId', 'name role')
     .lean()
   return messages.reverse()
 }
 
-export async function saveMessage(conversationId: string, senderId: string, content: string) {
+export async function saveMessageIdempotent(
+  conversationId: string,
+  senderId: string,
+  content: string,
+  clientMessageId?: string
+): Promise<{
+  message: Record<string, unknown> | null
+  duplicate: boolean
+  recipientIds: string[]
+}> {
   if (!Types.ObjectId.isValid(conversationId)) {
     throw new ChatServiceError(400, 'Invalid conversation ID')
   }
-  if (!content || !content.trim()) {
+  if (!Types.ObjectId.isValid(senderId)) {
+    throw new ChatServiceError(400, 'Invalid sender ID')
+  }
+  const trimmed = typeof content === 'string' ? content.trim() : ''
+  if (!trimmed) {
     throw new ChatServiceError(400, 'Message content cannot be empty')
   }
+  if (trimmed.length > 2000) {
+    throw new ChatServiceError(400, 'Message exceeds 2000 character limit')
+  }
+
+  const normalizedClientId =
+    typeof clientMessageId === 'string' && clientMessageId.trim().length > 0
+      ? clientMessageId.trim().slice(0, 128)
+      : undefined
+
   const conversation = await Conversation.findById(conversationId)
   if (!conversation) throw new ChatServiceError(404, 'Conversation not found')
   const isParticipant = conversation.participants.some((p) => p.toString() === senderId)
   if (!isParticipant) throw new ChatServiceError(403, 'Access denied')
 
-  const message = await Message.create({
-    conversationId: new Types.ObjectId(conversationId),
-    senderId: new Types.ObjectId(senderId),
-    content: content.trim(),
-    readBy: [new Types.ObjectId(senderId)],
-  })
+  const recipientIds = conversation.participants
+    .map((p) => p.toString())
+    .filter((id) => id !== senderId)
 
-  conversation.lastMessage = content.trim()
-  conversation.lastMessageAt = new Date()
-  await conversation.save()
+  if (normalizedClientId) {
+    const existing = await Message.findOne({
+      conversationId: new Types.ObjectId(conversationId),
+      senderId: new Types.ObjectId(senderId),
+      clientMessageId: normalizedClientId,
+    })
+      .populate('senderId', 'name role')
+      .lean()
+    if (existing) {
+      return {
+        message: existing as unknown as Record<string, unknown>,
+        duplicate: true,
+        recipientIds,
+      }
+    }
+  }
 
-  return Message.findById(message._id).populate('senderId', 'name role').lean()
+  let messageId: Types.ObjectId
+  try {
+    const message = await Message.create({
+      conversationId: new Types.ObjectId(conversationId),
+      senderId: new Types.ObjectId(senderId),
+      content: trimmed,
+      ...(normalizedClientId ? { clientMessageId: normalizedClientId } : {}),
+      readBy: [new Types.ObjectId(senderId)],
+    })
+    messageId = message._id as Types.ObjectId
+  } catch (err: unknown) {
+    const code = (err as { code?: number })?.code
+    if (code === 11000 && normalizedClientId) {
+      const existing = await Message.findOne({
+        conversationId: new Types.ObjectId(conversationId),
+        senderId: new Types.ObjectId(senderId),
+        clientMessageId: normalizedClientId,
+      })
+        .populate('senderId', 'name role')
+        .lean()
+      if (existing) {
+        return {
+          message: existing as unknown as Record<string, unknown>,
+          duplicate: true,
+          recipientIds,
+        }
+      }
+    }
+    throw err
+  }
+
+  await Conversation.updateOne(
+    { _id: conversation._id },
+    { $set: { lastMessage: trimmed, lastMessageAt: new Date() } }
+  )
+
+  const populated = await Message.findById(messageId).populate('senderId', 'name role').lean()
+  return {
+    message: populated as unknown as Record<string, unknown>,
+    duplicate: false,
+    recipientIds,
+  }
+}
+
+export async function saveMessage(
+  conversationId: string,
+  senderId: string,
+  content: string,
+  clientMessageId?: string
+) {
+  const { message } = await saveMessageIdempotent(conversationId, senderId, content, clientMessageId)
+  return message
 }
 
 export async function markRead(conversationId: string, userId: string) {

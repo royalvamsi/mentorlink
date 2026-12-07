@@ -1,12 +1,13 @@
 import 'dotenv/config'
 import { createServer } from 'http'
 import mongoose from 'mongoose'
-import { env } from './config/env'
+import { env, validateProductionIntegrations } from './config/env'
 import { connectDB } from './config/db'
 import app from './app'
 import { initSocket } from './socket/socketHandler'
 
 async function main(): Promise<void> {
+  validateProductionIntegrations(env)
   await connectDB()
 
   const httpServer = createServer(app)

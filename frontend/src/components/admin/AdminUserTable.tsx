@@ -97,23 +97,47 @@ export const AdminUserTable: React.FC<AdminUserTableProps> = ({
                       <td className="px-5 py-3.5 text-slate-400">{formatDate(u.createdAt)}</td>
                       <td className="px-5 py-3.5">
                         {u.role === 'ADMIN' ? (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 uppercase tracking-wider">
-                            ADMIN
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 uppercase tracking-wider">
+                              ADMIN
+                            </span>
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                onClick={() => onRoleChange(u._id, 'SENIOR')}
+                                className="text-[10px] font-semibold text-slate-500 hover:text-rose-600 underline"
+                                title="Demote administrator back to SENIOR"
+                              >
+                                Demote
+                              </button>
+                            )}
+                          </div>
                         ) : (
-                          <select
-                            value={u.role}
-                            onChange={(e) => onRoleChange(u._id, e.target.value)}
-                            disabled={isSelf}
-                            title={isSelf ? 'You cannot change your own role' : undefined}
-                            className="text-xs font-semibold px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 focus:outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {assignableRoles.map((r) => (
-                              <option key={r} value={r}>
-                                {r}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={u.role}
+                              onChange={(e) => onRoleChange(u._id, e.target.value)}
+                              disabled={isSelf}
+                              title={isSelf ? 'You cannot change your own role' : undefined}
+                              className="text-xs font-semibold px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 focus:outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {assignableRoles.map((r) => (
+                                <option key={r} value={r}>
+                                  {r}
+                                </option>
+                              ))}
+                            </select>
+                            {isActive && (
+                              <button
+                                type="button"
+                                onClick={() => onRoleChange(u._id, 'ADMIN')}
+                                className="text-[10px] font-semibold text-purple-600 hover:text-purple-800 underline"
+                                title="Elevate user to platform ADMIN"
+                              >
+                                Make Admin
+                              </button>
+                            )}
+                          </div>
                         )}
                         {!allRoles.includes(u.role) && (
                           <span className="text-xs text-rose-500 font-bold ml-1">Unknown role</span>

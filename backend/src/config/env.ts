@@ -2,8 +2,8 @@
  * Environment variable loader & validator.
  *
  * Reads variables from process.env (after loading .env) and exposes them
- * as a strongly-typed config object. Enforces strict production secret and
- * origin validation at startup.
+ * as a strongly-typed config object. Enforces strict production secret,
+ * origin, transaction-topology, email, and object-storage configuration checks.
  */
 import 'dotenv/config'
 
@@ -28,6 +28,19 @@ export interface EnvConfig {
   readonly CLIENT_ORIGIN: string
   readonly TRUST_PROXY: boolean | number
   readonly ENABLE_API_DOCS: boolean
+  readonly SMTP_HOST?: string
+  readonly SMTP_PORT: number
+  readonly SMTP_SECURE: boolean
+  readonly SMTP_USER?: string
+  readonly SMTP_PASS?: string
+  readonly EMAIL_FROM: string
+  readonly RESEND_API_KEY?: string
+  readonly STORAGE_BUCKET?: string
+  readonly STORAGE_REGION: string
+  readonly STORAGE_ENDPOINT?: string
+  readonly STORAGE_FORCE_PATH_STYLE: boolean
+  readonly AWS_ACCESS_KEY_ID?: string
+  readonly AWS_SECRET_ACCESS_KEY?: string
 }
 
 function requireEnv(raw: NodeJS.ProcessEnv, key: string, testFallback?: string): string {
@@ -46,10 +59,15 @@ function optionalEnv(raw: NodeJS.ProcessEnv, key: string, defaultValue: string):
   return value !== undefined && value.trim() !== '' ? value.trim() : defaultValue
 }
 
-function parsePort(rawPort: string): number {
+function optionalNullableEnv(raw: NodeJS.ProcessEnv, key: string): string | undefined {
+  const value = raw[key]?.trim()
+  return value ? value : undefined
+}
+
+function parsePort(rawPort: string, label = 'PORT'): number {
   const parsed = Number.parseInt(rawPort, 10)
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-    throw new Error(`Invalid PORT environment variable: ${rawPort}`)
+    throw new Error(`Invalid ${label} environment variable: ${rawPort}`)
   }
   return parsed
 }
@@ -81,13 +99,49 @@ function parseBooleanFlag(rawValue: string | undefined, defaultValue: boolean): 
  */
 export function loadEnv(raw: NodeJS.ProcessEnv = process.env): EnvConfig {
   const nodeEnv = optionalEnv(raw, 'NODE_ENV', 'development')
-  const port = parsePort(optionalEnv(raw, 'PORT', '5000'))
+  const port = parsePort(optionalEnv(raw, 'PORT', '5000'), 'PORT')
   const mongoUri = requireEnv(raw, 'MONGO_URI', 'mongodb://127.0.0.1:27017/mentorlink_test')
-  const jwtSecret = requireEnv(raw, 'JWT_SECRET', 'test_jwt_secret_key_for_automated_testing_purposes_only')
+  const jwtSecret = requireEnv(
+    raw,
+    'JWT_SECRET',
+    'test_jwt_secret_key_for_automated_testing_purposes_only'
+  )
   const jwtExpiresIn = optionalEnv(raw, 'JWT_EXPIRES_IN', '7d')
   const clientOrigin = optionalEnv(raw, 'CLIENT_ORIGIN', 'http://localhost:5173')
   const trustProxy = parseTrustProxy(raw['TRUST_PROXY'], nodeEnv)
   const enableApiDocs = parseBooleanFlag(raw['ENABLE_API_DOCS'], nodeEnv !== 'production')
+
+  const smtpHost = optionalNullableEnv(raw, 'SMTP_HOST')
+  const smtpPort = parsePort(optionalEnv(raw, 'SMTP_PORT', '587'), 'SMTP_PORT')
+  const smtpSecure = parseBooleanFlag(raw['SMTP_SECURE'], smtpPort === 465)
+  const smtpUser = optionalNullableEnv(raw, 'SMTP_USER')
+  const smtpPass = optionalNullableEnv(raw, 'SMTP_PASS')
+  const emailFrom = optionalEnv(raw, 'EMAIL_FROM', 'MentorLink <noreply@mentorlink.edu>')
+  const resendApiKey = optionalNullableEnv(raw, 'RESEND_API_KEY')
+
+  const storageBucket =
+    optionalNullableEnv(raw, 'STORAGE_BUCKET') ?? optionalNullableEnv(raw, 'AWS_S3_BUCKET')
+  const storageRegion =
+    optionalNullableEnv(raw, 'STORAGE_REGION') ?? optionalEnv(raw, 'AWS_REGION', 'us-east-1')
+  const storageEndpoint = optionalNullableEnv(raw, 'STORAGE_ENDPOINT')
+  const storageForcePathStyle = parseBooleanFlag(
+    raw['STORAGE_FORCE_PATH_STYLE'],
+    Boolean(storageEndpoint)
+  )
+  const awsAccessKeyId = optionalNullableEnv(raw, 'AWS_ACCESS_KEY_ID')
+  const awsSecretAccessKey = optionalNullableEnv(raw, 'AWS_SECRET_ACCESS_KEY')
+
+  if (storageEndpoint) {
+    let parsedEndpoint: URL
+    try {
+      parsedEndpoint = new URL(storageEndpoint)
+    } catch {
+      throw new Error(`Invalid STORAGE_ENDPOINT URL: ${storageEndpoint}`)
+    }
+    if (parsedEndpoint.protocol !== 'http:' && parsedEndpoint.protocol !== 'https:') {
+      throw new Error('STORAGE_ENDPOINT must use http:// or https:// protocol')
+    }
+  }
 
   if (!/^mongodb(\+srv)?:\/\/.+/.test(mongoUri)) {
     throw new Error('Invalid MONGO_URI format: must start with mongodb:// or mongodb+srv://')
@@ -103,7 +157,10 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): EnvConfig {
       )
     }
 
-    const origins = clientOrigin.split(',').map((o) => o.trim()).filter(Boolean)
+    const origins = clientOrigin
+      .split(',')
+      .map((o) => o.trim())
+      .filter(Boolean)
     if (origins.length === 0) {
       throw new Error('CLIENT_ORIGIN must contain at least one explicit origin in production')
     }
@@ -118,7 +175,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): EnvConfig {
         throw new Error(`Invalid CLIENT_ORIGIN URL in production: ${origin}`)
       }
       if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
-        throw new Error(`Invalid CLIENT_ORIGIN protocol in production: ${origin}`)
+        throw new Error(`CLIENT_ORIGIN must use http: or https: protocol in production: ${origin}`)
       }
     }
   }
@@ -132,7 +189,44 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): EnvConfig {
     CLIENT_ORIGIN: clientOrigin,
     TRUST_PROXY: trustProxy,
     ENABLE_API_DOCS: enableApiDocs,
-  } as const
+    SMTP_HOST: smtpHost,
+    SMTP_PORT: smtpPort,
+    SMTP_SECURE: smtpSecure,
+    SMTP_USER: smtpUser,
+    SMTP_PASS: smtpPass,
+    EMAIL_FROM: emailFrom,
+    RESEND_API_KEY: resendApiKey,
+    STORAGE_BUCKET: storageBucket,
+    STORAGE_REGION: storageRegion,
+    STORAGE_ENDPOINT: storageEndpoint,
+    STORAGE_FORCE_PATH_STYLE: storageForcePathStyle,
+    AWS_ACCESS_KEY_ID: awsAccessKeyId,
+    AWS_SECRET_ACCESS_KEY: awsSecretAccessKey,
+  }
+}
+
+/**
+ * Validates that real email and object-storage integrations are configured before
+ * starting a production server instance (never silently simulate delivery/storage).
+ */
+export function validateProductionIntegrations(config: EnvConfig = env): void {
+  if (config.NODE_ENV !== 'production') return
+
+  const hasEmailProvider = Boolean(config.RESEND_API_KEY || config.SMTP_HOST)
+  if (!hasEmailProvider) {
+    throw new Error(
+      'Production requires real email configuration: set SMTP_HOST (and credentials) or RESEND_API_KEY'
+    )
+  }
+
+  const hasStorageProvider = Boolean(
+    config.STORAGE_BUCKET && config.AWS_ACCESS_KEY_ID && config.AWS_SECRET_ACCESS_KEY
+  )
+  if (!hasStorageProvider) {
+    throw new Error(
+      'Production requires S3-compatible object storage: set STORAGE_BUCKET, AWS_ACCESS_KEY_ID, and AWS_SECRET_ACCESS_KEY'
+    )
+  }
 }
 
 export const env: EnvConfig = loadEnv()

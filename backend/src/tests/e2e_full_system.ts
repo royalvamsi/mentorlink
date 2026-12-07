@@ -45,14 +45,14 @@ async function runE2E() {
   const adminEmail = `admin_${timestamp}@college.edu`
   const password = 'StrongPassword123!'
 
-  let studentToken = ''
-  let studentId = ''
-  let mentorToken = ''
+  let studentToken: string
+  let studentId: string
+  let mentorToken: string
   let mentorId = ''
-  let alumniToken = ''
+  let alumniToken: string
   let alumniId = ''
-  let adminToken = ''
-  let adminId = ''
+  let adminToken: string
+  let adminId: string
 
   try {
     // ──────────────────────────────────────────────────────────────────────────

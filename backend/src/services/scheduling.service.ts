@@ -1,10 +1,11 @@
 import Availability from '../models/Availability'
-import Booking, { type BookingStatus, type IBooking } from '../models/Booking'
+import Booking, { type BookingStatus } from '../models/Booking'
 import User from '../models/User'
 import mongoose, { Schema, model, Types, type ClientSession } from 'mongoose'
 import { AppError } from '../utils/AppError'
 import { emailService } from './email.service'
 import { withOptionalTransaction } from '../utils/dbTransaction'
+import { createNotification } from './notification.service'
 
 export class SchedulingError extends AppError {
   constructor(statusCode: number, message: string) {
@@ -299,10 +300,20 @@ export async function createBooking(menteeId: string, availabilityId: string, no
     .populate('menteeId', 'name email role')
     .lean()
 
-  // Dispatch confirmation emails asynchronously after commit
+  // Dispatch confirmation emails + notifications asynchronously after commit
   if (populated) {
-    const mentorPop = populated.mentorId as { name?: string; email?: string; role?: string }
-    const menteePop = populated.menteeId as { name?: string; email?: string; role?: string }
+    const mentorPop = populated.mentorId as { _id?: Types.ObjectId; name?: string; email?: string; role?: string }
+    const menteePop = populated.menteeId as { _id?: Types.ObjectId; name?: string; email?: string; role?: string }
+    if (mentorPop?._id) {
+      await createNotification(
+        mentorPop._id.toString(),
+        'BOOKING_CONFIRMED',
+        'New Session Booked',
+        `${menteePop?.name ?? 'A mentee'} booked a session for ${new Date(populated.startTime).toLocaleString()}.`,
+        '/scheduling',
+        { bookingId: populated._id.toString() }
+      ).catch(() => {})
+    }
     if (menteePop?.email && mentorPop?.name) {
       emailService
         .sendBookingConfirmation(
@@ -432,8 +443,21 @@ export async function updateBookingStatus(
       .populate('menteeId', 'name email')
       .lean()
     if (populated) {
-      const mentor = populated.mentorId as { name?: string; email?: string }
-      const mentee = populated.menteeId as { name?: string; email?: string }
+      const mentor = populated.mentorId as { _id?: Types.ObjectId; name?: string; email?: string }
+      const mentee = populated.menteeId as { _id?: Types.ObjectId; name?: string; email?: string }
+      const targets = [mentor?._id?.toString(), mentee?._id?.toString()].filter(
+        (id): id is string => Boolean(id) && id !== userId
+      )
+      for (const targetId of targets) {
+        await createNotification(
+          targetId,
+          'BOOKING_CANCELLED',
+          'Session Cancelled',
+          `Your session scheduled for ${new Date(populated.startTime).toLocaleString()} was cancelled.`,
+          '/scheduling',
+          { bookingId: populated._id.toString() }
+        ).catch(() => {})
+      }
       if (mentee?.email && mentor?.name) {
         emailService
           .sendBookingCancellation(

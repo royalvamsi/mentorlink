@@ -274,9 +274,10 @@ describe('MentorLink Improvements — Unit & Logic Tests', () => {
       assert.ok(openApiSpec.paths['/api/auth/forgot-password'])
       assert.ok(openApiSpec.paths['/api/auth/reset-password'])
       assert.ok(openApiSpec.paths['/api/mentors'])
-      assert.ok(openApiSpec.paths['/api/chat/unread-counts'])
+      assert.ok(openApiSpec.paths['/api/chat/unread'])
       assert.ok(openApiSpec.paths['/api/files/{id}/ticket'])
       assert.ok(openApiSpec.paths['/api/admin/users'])
+      assert.ok(openApiSpec.paths['/api/admin/audit-logs'])
     })
   })
 

@@ -12,6 +12,19 @@
  *  - Reconciles orphaned `Availability` slots inside a MongoDB transaction (when supported)
  *    with a configurable `updatedAt` grace cutoff so active in-flight bookings cannot race.
  *
+ * Rollback Warning (Historical Multiple-Booking Constraint):
+ *  - Once `availabilityId_active_unique` is active and users have cancelled and rebooked
+ *    an `Availability` slot, multiple Booking documents (e.g., 1+ `CANCELLED` plus 1 active)
+ *    will legitimately share the same `availabilityId`.
+ *  - Because of those historical records, naively recreating the old unconditional unique
+ *    index (`availabilityId_1`) will FAIL with `E11000` duplicate key errors.
+ *  - Safe rollback options:
+ *    1. Restore from the pre-migration MongoDB Atlas backup snapshot taken before `--apply`, OR
+ *    2. Archive/export historical `CANCELLED` booking records (only with explicit operator approval)
+ *       so each `availabilityId` has at most one document before recreating `availabilityId_1`, OR
+ *    3. Replace with a non-unique `{ availabilityId: 1 }` index temporarily while deploying
+ *       application-level rollback fixes.
+ *
  * Usage:
  *   npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts          # dry-run
  *   npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --apply  # apply

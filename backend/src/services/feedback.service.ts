@@ -1,10 +1,12 @@
 import Feedback from '../models/Feedback'
 import Booking from '../models/Booking'
 import { Types } from 'mongoose'
+import { AppError } from '../utils/AppError'
 
-export class FeedbackError extends Error {
-  constructor(public readonly statusCode: number, message: string) {
-    super(message); this.name = 'FeedbackError'
+export class FeedbackError extends AppError {
+  constructor(statusCode: number, message: string, code?: string) {
+    super(statusCode, message, true, code)
+    this.name = 'FeedbackError'
   }
 }
 

@@ -11,12 +11,10 @@ import User from '../models/User'
  * Attach the decoded JWT payload to `req.user` and original token role to
  * `req.tokenRole` so downstream handlers can inspect both live and token roles.
  */
-declare global {
-  namespace Express {
-    interface Request {
-      user?: JwtPayload
-      tokenRole?: UserRole
-    }
+declare module 'express-serve-static-core' {
+  interface Request {
+    user?: JwtPayload
+    tokenRole?: UserRole
   }
 }
 
