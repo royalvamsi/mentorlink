@@ -7,6 +7,7 @@ import {
   processPendingNotificationOutbox,
 } from './notification.service'
 import { getOrCreateConversation } from './chat.service'
+import { recordAuditLog } from './audit.service'
 import { AppError } from '../utils/AppError'
 import { withOptionalTransaction } from '../utils/dbTransaction'
 import { logger } from '../utils/logger'
@@ -322,6 +323,24 @@ export async function endMentorship(
         '/mentorships',
         { mentorshipId: ended.id },
         { dedupeKey: `mentorship_end:${ended.id}:${targetId}`, session }
+      )
+    }
+
+    if (actorRole === 'ADMIN') {
+      await recordAuditLog(
+        {
+          actorId,
+          actorRole,
+          action: 'MENTORSHIP_ENDED',
+          targetType: 'MENTORSHIP',
+          targetId: ended.id,
+          metadata: {
+            mentorId: ended.mentorId.toString(),
+            menteeId: ended.menteeId.toString(),
+            ...(cleanReason ? { reason: cleanReason } : {}),
+          },
+        },
+        session
       )
     }
 

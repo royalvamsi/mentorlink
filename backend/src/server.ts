@@ -5,10 +5,25 @@ import { env, validateProductionIntegrations } from './config/env'
 import { connectDB } from './config/db'
 import app from './app'
 import { initSocket } from './socket/socketHandler'
+import { processPendingNotificationOutbox } from './services/notification.service'
+
+const OUTBOX_POLL_INTERVAL_MS = 30_000
 
 async function main(): Promise<void> {
   validateProductionIntegrations(env)
   await connectDB()
+
+  // Recover any notification outbox records left pending before a restart
+  void processPendingNotificationOutbox().catch((err) => {
+    console.error('[Outbox] Startup notification recovery failed:', err)
+  })
+
+  const outboxTimer = setInterval(() => {
+    void processPendingNotificationOutbox().catch((err) => {
+      console.error('[Outbox] Periodic notification dispatch failed:', err)
+    })
+  }, OUTBOX_POLL_INTERVAL_MS)
+  outboxTimer.unref()
 
   const httpServer = createServer(app)
   initSocket(httpServer)
@@ -26,6 +41,7 @@ async function main(): Promise<void> {
     if (isShuttingDown) return
     isShuttingDown = true
     console.log(`[Server] ${signal} signal received: closing HTTP server gracefully...`)
+    clearInterval(outboxTimer)
 
     // Force close if clean teardown takes longer than 10 seconds
     const forceTimeout = setTimeout(() => {

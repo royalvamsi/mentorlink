@@ -7,6 +7,7 @@ import {
   enqueueTransactionalNotification,
   processPendingNotificationOutbox,
 } from './notification.service'
+import { evictMatchingCache } from './matching.service'
 import { logger } from '../utils/logger'
 
 export class FeedbackError extends AppError {
@@ -84,6 +85,8 @@ export async function submitFeedback(
   await processPendingNotificationOutbox().catch((err) =>
     logger.error('[Feedback] Outbox dispatch failed on submitFeedback', { error: err })
   )
+
+  evictMatchingCache()
 
   return feedback
 }
