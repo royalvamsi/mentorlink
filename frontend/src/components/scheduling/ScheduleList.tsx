@@ -73,7 +73,7 @@ export const ScheduleList: React.FC<ScheduleListProps> = ({
               return (
                 <div
                   key={b._id}
-                  className="bg-white border border-slate-200/60 rounded-2xl p-4 flex items-center justify-between opacity-85"
+                  className="bg-white border border-slate-200/60 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center font-bold text-slate-500 text-xs shrink-0">
@@ -84,13 +84,23 @@ export const ScheduleList: React.FC<ScheduleListProps> = ({
                       <div className="text-slate-400 text-[11px]">{formatDate(b.startTime)}</div>
                     </div>
                   </div>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${
-                      statusColors[b.status] ?? 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {b.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {b.status === 'COMPLETED' && (
+                      <Link
+                        to={`/feedback?bookingId=${b._id}`}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-[11px] font-bold transition"
+                      >
+                        Leave Review
+                      </Link>
+                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border uppercase tracking-wider ${
+                        statusColors[b.status] ?? 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {b.status}
+                    </span>
+                  </div>
                 </div>
               )
             })}

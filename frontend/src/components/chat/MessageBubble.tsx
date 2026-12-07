@@ -22,7 +22,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   return (
     <div className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
       <div
-        className={`max-w-md md:max-w-lg px-4 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-xs break-words ${
+        className={`max-w-[85%] sm:max-w-md md:max-w-lg px-4 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-xs break-words [overflow-wrap:anywhere] ${
           isMe
             ? status === 'failed'
               ? 'bg-rose-600 text-white rounded-br-xs'

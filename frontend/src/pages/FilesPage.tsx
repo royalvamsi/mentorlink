@@ -1,7 +1,7 @@
 import { useState, useEffect, type FormEvent, type DragEvent } from 'react'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import { api } from '../services/authService'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   FolderOpen,
   UploadCloud,
@@ -114,9 +114,8 @@ export default function FilesPage() {
     formData.append('category', category)
     if (description) formData.append('description', description)
     try {
-      const token = localStorage.getItem('ml_token')
-      await axios.post(`${API_BASE}/api/files/upload`, formData, {
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' },
+      await api.post('/api/files/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
       })
       setSuccess('Resource uploaded to campus hub successfully!')
       setShowUpload(false)
@@ -124,7 +123,7 @@ export default function FilesPage() {
       setDescription('')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Upload failed')
+      setError(getApiErrorMessage(err, 'Upload failed'))
     } finally {
       setUploading(false)
     }
@@ -138,26 +137,22 @@ export default function FilesPage() {
       setSuccess('File removed from library')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed to delete file')
+      setError(getApiErrorMessage(err, 'Failed to delete file'))
     }
   }
 
   async function handleDownload(id: string) {
     try {
-      const token = localStorage.getItem('ml_token')
-      const res = await axios.post<{ status: string; data: { ticket: string } }>(
-        `${API_BASE}/api/files/${id}/ticket`,
-        {},
-        { headers: { Authorization: `Bearer ${token}` } }
+      const res = await api.post<{ status: string; data: { ticket: string } }>(
+        `/api/files/${id}/ticket`,
+        {}
       )
       const ticket = res.data?.data?.ticket
       if (ticket) {
-        window.open(`${API_BASE}/api/files/download/${id}?ticket=${ticket}`, '_blank')
+        window.open(`${API_BASE}/api/files/download/${id}?ticket=${encodeURIComponent(ticket)}`, '_blank', 'noopener,noreferrer')
       }
     } catch (err) {
-      if (axios.isAxiosError(err)) {
-        setError(err.response?.data?.message ?? 'Failed to initiate secure download')
-      }
+      setError(getApiErrorMessage(err, 'Failed to initiate secure download'))
     }
   }
 

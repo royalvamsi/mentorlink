@@ -2,7 +2,7 @@ import { useState, useEffect, type FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { profileService, type ProfileData } from '../services/profileService'
 import { getSafeExternalUrl } from '../utils/safeUrl'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   ChevronLeft,
   User,
@@ -104,8 +104,7 @@ export default function EditProfilePage() {
       await profileService.updateMyProfile(form)
       navigate('/profile')
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed to save profile.')
-      else setError('An unexpected error occurred.')
+      setError(getApiErrorMessage(err, 'Failed to save profile.'))
     } finally {
       setSaving(false)
     }

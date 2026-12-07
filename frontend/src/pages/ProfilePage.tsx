@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { profileService, type UserProfile } from '../services/profileService'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import { getSafeExternalUrl } from '../utils/safeUrl'
 import {
   User,

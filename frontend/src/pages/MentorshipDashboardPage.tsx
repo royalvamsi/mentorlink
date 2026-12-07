@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { mentorshipService, type MentorshipRequest, type ActiveMentorship } from '../services/mentorshipService'
-import { useAuth } from '../context/AuthContext'
-import axios from 'axios'
+import { useAuth } from '../hooks/useAuth'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   Users,
   MessageSquare,
@@ -34,7 +34,7 @@ export default function MentorshipDashboardPage() {
   const [actionSuccess, setActionSuccess] = useState('')
   const [confirmEndId, setConfirmEndId] = useState<string | null>(null)
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setLoading(true)
     try {
       const [inc, snt, act] = await Promise.all([
@@ -48,11 +48,11 @@ export default function MentorshipDashboardPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [isMentor])
 
   useEffect(() => {
-    refresh()
-  }, [isMentor])
+    void refresh()
+  }, [refresh])
 
   async function handleAccept(id: string) {
     setActionError('')
@@ -62,7 +62,7 @@ export default function MentorshipDashboardPage() {
       setActionSuccess('Mentorship request accepted! You can now message and schedule sessions.')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setActionError(err.response?.data?.message ?? 'Failed to accept request')
+      setActionError(getApiErrorMessage(err, 'Failed to accept request'))
     }
   }
 
@@ -74,7 +74,7 @@ export default function MentorshipDashboardPage() {
       setActionSuccess('Request declined.')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setActionError(err.response?.data?.message ?? 'Failed to reject request')
+      setActionError(getApiErrorMessage(err, 'Failed to reject request'))
     }
   }
 
@@ -86,7 +86,7 @@ export default function MentorshipDashboardPage() {
       setActionSuccess('Request cancelled.')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setActionError(err.response?.data?.message ?? 'Failed to cancel request')
+      setActionError(getApiErrorMessage(err, 'Failed to cancel request'))
     }
   }
 
@@ -99,7 +99,7 @@ export default function MentorshipDashboardPage() {
       setActionSuccess('Mentorship ended cleanly. Historical records remain archived.')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setActionError(err.response?.data?.message ?? 'Failed to end mentorship')
+      setActionError(getApiErrorMessage(err, 'Failed to end mentorship'))
     }
   }
 

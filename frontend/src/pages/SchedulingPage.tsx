@@ -1,7 +1,7 @@
-import { useState, useEffect, type FormEvent } from 'react'
-import { useAuth } from '../context/AuthContext'
+import { useState, useEffect, useCallback, type FormEvent } from 'react'
+import { useAuth } from '../hooks/useAuth'
 import { schedulingService, type AvailabilitySlot, type Booking } from '../services/schedulingService'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   Calendar as CalendarIcon,
   Plus,
@@ -26,7 +26,8 @@ function fmt(d: string) {
 
 export default function SchedulingPage() {
   const { user } = useAuth()
-  const isMentor = user?.role === 'SENIOR' || user?.role === 'ALUMNI' || user?.role === 'ADMIN'
+  const userId = user?.id
+  const isMentor = user?.role === 'SENIOR' || user?.role === 'ALUMNI'
 
 
   const [slots, setSlots] = useState<AvailabilitySlot[]>([])
@@ -45,11 +46,11 @@ export default function SchedulingPage() {
   const [cancelId, setCancelId] = useState<string | null>(null)
   const [cancelReason, setCancelReason] = useState('')
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setLoading(true)
     try {
-      if (isMentor && user?.id) {
-        const [s, b] = await Promise.all([schedulingService.getMentorSlots(user.id), schedulingService.getBookings('mentor')])
+      if (isMentor && userId) {
+        const [s, b] = await Promise.all([schedulingService.getMentorSlots(userId), schedulingService.getBookings('mentor')])
         setSlots(s); setBookings(b)
       } else {
         const b = await schedulingService.getBookings('mentee')
@@ -57,9 +58,9 @@ export default function SchedulingPage() {
       }
     } catch { setError('Failed to load scheduling data') }
     finally { setLoading(false) }
-  }
+  }, [isMentor, userId])
 
-  useEffect(() => { refresh() }, [isMentor, user?.id])
+  useEffect(() => { void refresh() }, [refresh])
 
   async function handleAddSlot(e: FormEvent) {
     e.preventDefault(); setAdding(true); setError(''); setSuccess('')
@@ -68,21 +69,21 @@ export default function SchedulingPage() {
       setSuccess('Availability slot added successfully!'); setShowAdd(false); setStartTime(''); setEndTime('')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed to add slot')
+      setError(getApiErrorMessage(err, 'Failed to add slot'))
     } finally { setAdding(false) }
   }
 
   async function handleDeleteSlot(id: string) {
     setError(''); setSuccess('')
     try { await schedulingService.deleteSlot(id); setSuccess('Slot deleted'); await refresh() }
-    catch (err) { if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed') }
+    catch (err) { setError(getApiErrorMessage(err, 'Failed')) }
   }
 
   async function handleStatus(bookingId: string, status: string) {
     if (status === 'CANCELLED') { setCancelId(bookingId); return }
     setError(''); setSuccess('')
     try { await schedulingService.updateBookingStatus(bookingId, status); setSuccess(`Session marked as ${status.toLowerCase()}`); await refresh() }
-    catch (err) { if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed') }
+    catch (err) { setError(getApiErrorMessage(err, 'Failed')) }
   }
 
   async function handleCancelConfirm() {
@@ -92,7 +93,7 @@ export default function SchedulingPage() {
       await schedulingService.updateBookingStatus(cancelId, 'CANCELLED', cancelReason || undefined)
       setSuccess('Session cancelled'); setCancelId(null); setCancelReason('')
       await refresh()
-    } catch (err) { if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed') }
+    } catch (err) { setError(getApiErrorMessage(err, 'Failed')) }
   }
 
   const upcoming = bookings.filter(b => ['PENDING', 'CONFIRMED'].includes(b.status) && new Date(b.startTime) >= new Date())

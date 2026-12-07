@@ -1,9 +1,9 @@
 import { useState, useEffect, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import { feedbackService, type FeedbackItem, type FeedbackStats } from '../services/feedbackService'
 import { schedulingService, type Booking } from '../services/schedulingService'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   Star,
   CheckCircle2,
@@ -76,7 +76,11 @@ export default function FeedbackPage() {
         setMyFeedback(feedback)
         setStats(stats)
         setGivenFeedback(given)
-        const givenIds = new Set(given.map((f) => f.bookingId._id))
+        const givenIds = new Set(
+          given
+            .map((f) => (typeof f.bookingId === 'string' ? f.bookingId : f.bookingId?._id))
+            .filter((bid): bid is string => Boolean(bid))
+        )
         setPendingBookings(bookings.filter((b) => b.status === 'COMPLETED' && !givenIds.has(b._id)))
       } catch {
         setError('Failed to load reviews and ratings')
@@ -110,7 +114,7 @@ export default function FeedbackPage() {
       setGivenFeedback(given)
       setPendingBookings((prev) => prev.filter((b) => b._id !== selectedBookingId))
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Submission failed')
+      setError(getApiErrorMessage(err, 'Submission failed'))
     } finally {
       setSubmitting(false)
     }
@@ -248,10 +252,10 @@ export default function FeedbackPage() {
                   >
                     <option value="">Choose a session...</option>
                     {pendingBookings.map((b) => {
-                      const other = b.mentorId._id === user?.id ? b.menteeId : b.mentorId
+                      const other = b.mentorId?._id === user?.id ? b.menteeId : b.mentorId
                       return (
                         <option key={b._id} value={b._id}>
-                          Session with {other?.name} — {fmt(b.startTime)}
+                          Session with {other?.name ?? 'Participant'} — {fmt(b.startTime)}
                         </option>
                       )
                     })}

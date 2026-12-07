@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import { adminService, type Report, type AdminUser, type AdminStats as AdminStatsType, type ReportStatus, type AuditLogEntry } from '../services/adminService'
 import {
   ShieldAlert,

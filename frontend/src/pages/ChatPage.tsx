@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useLocation, useSearchParams } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
-import { useSocket } from '../context/SocketContext'
+import { useAuth } from '../hooks/useAuth'
+import { useSocket } from '../hooks/useSocket'
+import { api } from '../services/authService'
+import { getApiErrorMessage } from '../utils/errors'
 import { chatService, type Conversation, type Message } from '../services/chatService'
 import { MessageSquare, AlertCircle } from 'lucide-react'
 import { ChatConversationList } from '../components/chat/ChatConversationList'
@@ -26,6 +28,7 @@ export default function ChatPage() {
   const [loadingConvs, setLoadingConvs] = useState(true)
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [sendingMsg, setSendingMsg] = useState(false)
+  const [uploadingFile, setUploadingFile] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
 
   const activeConvRef = useRef<Conversation | null>(null)
@@ -322,6 +325,40 @@ export default function ChatPage() {
     }
   }
 
+  async function handleAttachFile(file: File) {
+    if (!activeConv || !socket || !user?.id) return
+    setUploadingFile(true)
+    setErrorBanner(null)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('category', 'RESOURCE')
+      formData.append('conversationId', activeConv._id)
+      await api.post('/api/files/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+
+      const shareText = `Shared file: ${file.name} (available in Resource Library)`
+      const clientMessageId = createClientMessageId()
+      const optimisticMsg: Message = {
+        _id: `temp_${clientMessageId}`,
+        clientMessageId,
+        conversationId: activeConv._id,
+        senderId: user.id,
+        content: shareText,
+        readBy: [user.id],
+        createdAt: new Date().toISOString(),
+        deliveryStatus: 'sending',
+      }
+      setMessages((prev) => [...prev, optimisticMsg])
+      dispatchWithAck(activeConv._id, shareText, clientMessageId)
+    } catch (err) {
+      setErrorBanner(getApiErrorMessage(err, 'Failed to upload file attachment'))
+    } finally {
+      setUploadingFile(false)
+    }
+  }
+
   function handleRetryMessage(failedMsg: Message) {
     const cid = failedMsg.clientMessageId || createClientMessageId()
     setMessages((prev) =>
@@ -340,20 +377,20 @@ export default function ChatPage() {
   const activeIsOnline = activeOther ? isUserOnline(activeOther._id) : false
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
+    <div className="bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white h-[calc(100dvh-4rem)] md:h-[calc(100dvh-6.75rem)] min-h-[400px]">
       {/* Error Banner */}
       {errorBanner && (
-        <div className="bg-rose-50 border-b border-rose-200 px-6 py-2 flex items-center justify-between text-xs text-rose-700">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-500" />
-            <span>{errorBanner}</span>
+        <div role="alert" className="bg-rose-50 border-b border-rose-200 px-4 sm:px-6 py-2 flex items-center justify-between text-xs text-rose-700 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+            <span className="truncate">{errorBanner}</span>
           </div>
-          <button onClick={() => setErrorBanner(null)} className="hover:text-rose-900 ml-4 font-bold">×</button>
+          <button type="button" onClick={() => setErrorBanner(null)} className="hover:text-rose-900 ml-4 font-bold shrink-0">×</button>
         </div>
       )}
 
       {/* Main Container */}
-      <div className="flex flex-1 overflow-hidden" style={{ height: 'calc(100vh - 105px)' }}>
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <ChatConversationList
           conversations={conversations}
           activeConv={activeConv}
@@ -366,7 +403,7 @@ export default function ChatPage() {
         />
 
         {/* Chat Message Window */}
-        <main className={`flex-1 flex flex-col bg-slate-50 ${!activeConv ? 'hidden md:flex' : 'flex'}`}>
+        <main className={`flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50 ${!activeConv ? 'hidden md:flex' : 'flex'}`}>
           {!activeConv || !activeOther ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
               <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-indigo-600 mb-4 shadow-xs">
@@ -401,6 +438,8 @@ export default function ChatPage() {
                 onSubmit={handleSendMessage}
                 isConnected={isConnected}
                 sendingMsg={sendingMsg}
+                onAttachFile={(f) => void handleAttachFile(f)}
+                uploadingFile={uploadingFile}
               />
             </>
           )}

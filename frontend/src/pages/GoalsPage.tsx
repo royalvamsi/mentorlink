@@ -1,6 +1,7 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import { useState, useEffect, useCallback, type FormEvent } from 'react'
 import { goalService, type Goal, type GoalStatus } from '../services/goalService'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
+import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import {
   Target,
   Plus,
@@ -50,6 +51,7 @@ export default function GoalsPage() {
   // Add milestone
   const [addingMilestoneTo, setAddingMilestoneTo] = useState<string | null>(null)
   const [newMilestoneTitle, setNewMilestoneTitle] = useState('')
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   function resetForm() {
     setTitle('')
@@ -59,7 +61,7 @@ export default function GoalsPage() {
     setMilestoneInputs([''])
   }
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     setLoading(true)
     try {
       setGoals(await goalService.getGoals(filterStatus || undefined))
@@ -68,11 +70,11 @@ export default function GoalsPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [filterStatus])
 
   useEffect(() => {
-    refresh()
-  }, [filterStatus])
+    void refresh()
+  }, [refresh])
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
@@ -87,12 +89,12 @@ export default function GoalsPage() {
         tags: tags.split(',').map(t => t.trim()).filter(Boolean),
         milestones: validMilestones.length ? validMilestones : undefined,
       })
-      setSuccess('Mentorship goal created successfully!');
+      setSuccess('Mentorship goal created successfully!')
       setShowCreate(false)
       resetForm()
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed to create goal')
+      setError(getApiErrorMessage(err, 'Failed to create goal'))
     } finally {
       setCreating(false)
     }
@@ -121,13 +123,21 @@ export default function GoalsPage() {
     } catch { /* ignore */ }
   }
 
-  async function handleDelete(goalId: string) {
-    if (!confirm('Are you sure you want to delete this goal?')) return
+  function handleDelete(goalId: string) {
+    setConfirmDeleteId(goalId)
+  }
+
+  async function confirmDeleteGoal() {
+    if (!confirmDeleteId) return
     try {
-      await goalService.deleteGoal(goalId)
-      setGoals(prev => prev.filter(g => g._id !== goalId))
+      await goalService.deleteGoal(confirmDeleteId)
+      setGoals(prev => prev.filter(g => g._id !== confirmDeleteId))
       setSuccess('Goal deleted')
-    } catch { /* ignore */ }
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to delete goal'))
+    } finally {
+      setConfirmDeleteId(null)
+    }
   }
 
   return (
@@ -203,6 +213,16 @@ export default function GoalsPage() {
           onAddMilestone={handleAddMilestone}
           onOpenCreate={() => setShowCreate(true)}
           formatDate={fmt}
+        />
+
+        <ConfirmDialog
+          open={Boolean(confirmDeleteId)}
+          title="Delete Goal"
+          message="Are you sure you want to delete this goal and all of its milestones?"
+          confirmLabel="Delete Goal"
+          variant="danger"
+          onConfirm={() => void confirmDeleteGoal()}
+          onCancel={() => setConfirmDeleteId(null)}
         />
       </main>
     </div>

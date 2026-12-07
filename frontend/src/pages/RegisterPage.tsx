@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import type { RegisterRole } from '../types/auth'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   Sparkles,
   User,
@@ -63,13 +63,7 @@ export default function RegisterPage() {
       await register({ name, email, password, role })
       navigate('/dashboard', { replace: true })
     } catch (err) {
-      if (axios.isAxiosError(err)) {
-        const serverMsg = err.response?.data?.message
-        const networkMsg = err.message === 'Network Error' ? 'Unable to connect to server. Please try again.' : undefined
-        setError(serverMsg ?? networkMsg ?? err.message ?? 'Registration failed. Please try again.')
-      } else {
-        setError('An unexpected error occurred.')
-      }
+      setError(getApiErrorMessage(err, 'Registration failed. Please try again.'))
     } finally {
       setLoading(false)
     }

@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useSocket } from '../context/SocketContext'
+import { useSocket } from '../hooks/useSocket'
 import { notificationService, type NotificationItem } from '../services/notificationService'
 import {
   Bell,
@@ -52,7 +52,7 @@ export default function NotificationsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true)
     try {
       const data = await notificationService.getAll()
@@ -62,12 +62,12 @@ export default function NotificationsPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
-    load()
+    void load()
     notificationService.markAllRead().then(() => clearUnread()).catch(() => {})
-  }, [])
+  }, [load, clearUnread])
 
   async function handleDelete(id: string) {
     await notificationService.delete(id).catch(() => {})

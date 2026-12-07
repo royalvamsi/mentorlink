@@ -2,7 +2,7 @@ import { useState, useEffect, type FormEvent } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { mentorService, type MentorProfile } from '../services/mentorService'
 import { mentorshipService } from '../services/mentorshipService'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   ChevronLeft,
   ShieldCheck,
@@ -35,8 +35,7 @@ export default function SendRequestPage() {
       await mentorshipService.sendRequest(mentorId!, message || undefined)
       navigate('/mentorships', { state: { success: 'Mentorship request sent successfully!' } })
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed to send request.')
-      else setError('An unexpected error occurred.')
+      setError(getApiErrorMessage(err, 'Failed to send request.'))
     } finally {
       setSending(false)
     }

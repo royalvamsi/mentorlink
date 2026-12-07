@@ -51,6 +51,14 @@ export const forumService = {
     const res = await api.post<{ status: string; data: { upvotes: number } }>(`/api/forum/${id}/upvote`)
     return res.data.data
   },
+  async pinPost(id: string) {
+    const res = await api.patch<{ status: string; data: Post }>(`/api/forum/${id}/pin`)
+    return res.data.data
+  },
+  async lockPost(id: string) {
+    const res = await api.patch<{ status: string; data: Post }>(`/api/forum/${id}/lock`)
+    return res.data.data
+  },
   async deletePost(id: string) { await api.delete(`/api/forum/${id}`) },
 
   async getComments(postId: string) {

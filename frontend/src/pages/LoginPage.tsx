@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
-import axios from 'axios'
+import { useAuth } from '../hooks/useAuth'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   Sparkles,
   Lock,
@@ -32,13 +32,7 @@ export default function LoginPage() {
       await login({ email, password })
       navigate(from, { replace: true })
     } catch (err) {
-      if (axios.isAxiosError(err)) {
-        const serverMsg = err.response?.data?.message
-        const networkMsg = err.message === 'Network Error' ? 'Unable to connect to server. Please try again.' : undefined
-        setError(serverMsg ?? networkMsg ?? err.message ?? 'Login failed. Please check your credentials.')
-      } else {
-        setError('An unexpected error occurred.')
-      }
+      setError(getApiErrorMessage(err, 'Login failed. Please check your credentials.'))
     } finally {
       setLoading(false)
     }

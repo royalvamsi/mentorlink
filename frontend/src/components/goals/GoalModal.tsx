@@ -1,4 +1,5 @@
 import React, { type FormEvent } from 'react'
+import { Modal } from '../ui/Modal'
 
 interface GoalModalProps {
   show: boolean
@@ -33,14 +34,14 @@ export const GoalModal: React.FC<GoalModalProps> = ({
   setMilestoneInputs,
   creating,
 }) => {
-  if (!show) return null
-
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
-      <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
-        <h2 className="text-lg font-extrabold text-slate-900 mb-1">Create Mentorship Goal</h2>
-        <p className="text-xs text-slate-500 mb-5">Set a structured target and break it down into actionable milestones.</p>
-
+    <Modal
+      open={show}
+      onClose={onClose}
+      title="Create Mentorship Goal"
+      description="Set a structured target and break it down into actionable milestones."
+      maxWidthClass="max-w-lg"
+    >
         <form onSubmit={onSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Goal Title *</label>
@@ -140,7 +141,6 @@ export const GoalModal: React.FC<GoalModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </Modal>
   )
 }
