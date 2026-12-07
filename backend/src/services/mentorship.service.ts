@@ -2,8 +2,14 @@ import MentorshipRequest from '../models/MentorshipRequest'
 import Mentorship from '../models/Mentorship'
 import User from '../models/User'
 import { Types } from 'mongoose'
-import { createNotification } from './notification.service'
+import {
+  enqueueTransactionalNotification,
+  processPendingNotificationOutbox,
+} from './notification.service'
+import { getOrCreateConversation } from './chat.service'
 import { AppError } from '../utils/AppError'
+import { withOptionalTransaction } from '../utils/dbTransaction'
+import { logger } from '../utils/logger'
 
 export class MentorshipServiceError extends AppError {
   constructor(statusCode: number, message: string, code?: string) {
@@ -12,106 +18,325 @@ export class MentorshipServiceError extends AppError {
   }
 }
 
-export async function sendRequest(menteeId: string, mentorId: string, message?: string) {
-  if (menteeId === mentorId) throw new MentorshipServiceError(400, 'You cannot send a mentorship request to yourself')
+function assertObjectId(id: string, label: string): Types.ObjectId {
+  if (!id || !Types.ObjectId.isValid(id)) {
+    throw new MentorshipServiceError(400, `Invalid ${label}`, 'INVALID_ID')
+  }
+  return new Types.ObjectId(id)
+}
 
-  const mentor = await User.findById(mentorId).select('role isActive')
+export async function sendRequest(menteeId: string, mentorId: string, message?: string) {
+  const menteeOid = assertObjectId(menteeId, 'mentee ID')
+  const mentorOid = assertObjectId(mentorId, 'mentor ID')
+
+  if (menteeId === mentorId) {
+    throw new MentorshipServiceError(400, 'You cannot send a mentorship request to yourself')
+  }
+
+  const [mentee, mentor] = await Promise.all([
+    User.findById(menteeOid).select('name role isActive').lean(),
+    User.findById(mentorOid).select('name role isActive').lean(),
+  ])
+
+  if (!mentee || mentee.isActive === false || mentee.role === 'ADMIN') {
+    throw new MentorshipServiceError(403, 'Account is not eligible to send mentorship requests')
+  }
+
   if (!mentor || !['SENIOR', 'ALUMNI'].includes(mentor.role) || mentor.isActive === false) {
     throw new MentorshipServiceError(404, 'Mentor not found')
   }
 
-  // Check for existing pending request
   const existing = await MentorshipRequest.findOne({
-    menteeId: new Types.ObjectId(menteeId),
-    mentorId: new Types.ObjectId(mentorId),
+    menteeId: menteeOid,
+    mentorId: mentorOid,
     status: 'PENDING',
-  })
-  if (existing) throw new MentorshipServiceError(409, 'You already have a pending request with this mentor')
+  }).lean()
+  if (existing) {
+    throw new MentorshipServiceError(409, 'You already have a pending request with this mentor')
+  }
 
-  // Check for active mentorship
   const activeMentorship = await Mentorship.findOne({
-    menteeId: new Types.ObjectId(menteeId),
-    mentorId: new Types.ObjectId(mentorId),
+    menteeId: menteeOid,
+    mentorId: mentorOid,
     status: 'ACTIVE',
+  }).lean()
+  if (activeMentorship) {
+    throw new MentorshipServiceError(409, 'You already have an active mentorship with this mentor')
+  }
+
+  const req = await withOptionalTransaction(async (session) => {
+    try {
+      const created = await MentorshipRequest.create(
+        [
+          {
+            menteeId: menteeOid,
+            mentorId: mentorOid,
+            message: typeof message === 'string' ? message.trim().slice(0, 500) : undefined,
+          },
+        ],
+        session ? { session } : undefined
+      )
+      const doc = created[0]!
+
+      await enqueueTransactionalNotification(
+        mentorId,
+        'MENTORSHIP_REQUEST',
+        'New Mentorship Request',
+        `${mentee.name} sent you a mentorship request.`,
+        '/mentorships',
+        { requestId: doc.id, menteeId },
+        { dedupeKey: `mentorship_req:${doc.id}`, session }
+      )
+
+      return doc
+    } catch (err: unknown) {
+      if ((err as { code?: number }).code === 11000) {
+        throw new MentorshipServiceError(
+          409,
+          'You already have a pending request with this mentor'
+        )
+      }
+      throw err
+    }
   })
-  if (activeMentorship) throw new MentorshipServiceError(409, 'You already have an active mentorship with this mentor')
 
-  const req = await MentorshipRequest.create({
-    menteeId: new Types.ObjectId(menteeId),
-    mentorId: new Types.ObjectId(mentorId),
-    message,
-  })
+  await processPendingNotificationOutbox().catch((err) =>
+    logger.error('[Mentorship] Outbox dispatch failed on sendRequest', { error: err })
+  )
 
-  await createNotification(
-    mentorId,
-    'MENTORSHIP_REQUEST',
-    'New Mentorship Request',
-    'A student has requested mentorship with you.',
-    '/mentorships',
-    { requestId: req.id, menteeId }
-  ).catch((err) => console.error('[Mentorship] Notification error:', err))
-
-  return req
+  return req.result
 }
 
 export async function cancelRequest(menteeId: string, requestId: string) {
-  const req = await MentorshipRequest.findById(requestId)
-  if (!req) throw new MentorshipServiceError(404, 'Request not found')
-  if (req.menteeId.toString() !== menteeId) throw new MentorshipServiceError(403, 'Forbidden')
-  if (req.status !== 'PENDING') throw new MentorshipServiceError(400, 'Only pending requests can be cancelled')
-  req.status = 'CANCELLED'
-  await req.save()
-  return req
+  const menteeOid = assertObjectId(menteeId, 'mentee ID')
+  const reqOid = assertObjectId(requestId, 'request ID')
+
+  const existing = await MentorshipRequest.findById(reqOid)
+  if (!existing) throw new MentorshipServiceError(404, 'Request not found')
+  if (existing.menteeId.toString() !== menteeId) {
+    throw new MentorshipServiceError(403, 'Forbidden')
+  }
+
+  const updated = await MentorshipRequest.findOneAndUpdate(
+    { _id: reqOid, menteeId: menteeOid, status: 'PENDING' },
+    { $set: { status: 'CANCELLED' } },
+    { returnDocument: 'after' }
+  )
+  if (!updated) {
+    throw new MentorshipServiceError(400, 'Only pending requests can be cancelled')
+  }
+  return updated
 }
 
 export async function acceptRequest(mentorId: string, requestId: string) {
-  const req = await MentorshipRequest.findById(requestId)
-  if (!req) throw new MentorshipServiceError(404, 'Request not found')
-  if (req.mentorId.toString() !== mentorId) throw new MentorshipServiceError(403, 'Forbidden')
-  if (req.status !== 'PENDING') throw new MentorshipServiceError(400, 'Request is no longer pending')
+  const mentorOid = assertObjectId(mentorId, 'mentor ID')
+  const reqOid = assertObjectId(requestId, 'request ID')
 
-  req.status = 'ACCEPTED'
-  await req.save()
+  const mentor = await User.findById(mentorOid).select('name role isActive').lean()
+  if (!mentor || !['SENIOR', 'ALUMNI'].includes(mentor.role) || mentor.isActive === false) {
+    throw new MentorshipServiceError(403, 'Only active mentors can accept mentorship requests')
+  }
 
-  const mentorship = await Mentorship.create({
-    menteeId: req.menteeId,
-    mentorId: req.mentorId,
-    requestId: req._id,
+  const { result } = await withOptionalTransaction(async (session) => {
+    const existingQuery = MentorshipRequest.findById(reqOid)
+    if (session) existingQuery.session(session)
+    const existingReq = await existingQuery
+    if (!existingReq) throw new MentorshipServiceError(404, 'Request not found')
+    if (existingReq.mentorId.toString() !== mentorId) {
+      throw new MentorshipServiceError(403, 'Forbidden')
+    }
+    if (existingReq.status !== 'PENDING') {
+      throw new MentorshipServiceError(400, 'Request is no longer pending')
+    }
+
+    const menteeQuery = User.findById(existingReq.menteeId).select('isActive').lean()
+    if (session) menteeQuery.session(session)
+    const menteeDoc = await menteeQuery
+    if (!menteeDoc || menteeDoc.isActive === false) {
+      throw new MentorshipServiceError(400, 'Cannot accept request from an inactive user')
+    }
+
+    const transitionedReq = await MentorshipRequest.findOneAndUpdate(
+      { _id: reqOid, mentorId: mentorOid, status: 'PENDING' },
+      { $set: { status: 'ACCEPTED' } },
+      { returnDocument: 'after', ...(session ? { session } : {}) }
+    )
+    if (!transitionedReq) {
+      throw new MentorshipServiceError(409, 'Request status changed concurrently')
+    }
+
+    const activeExistingQuery = Mentorship.findOne({
+      menteeId: transitionedReq.menteeId,
+      mentorId: transitionedReq.mentorId,
+      status: 'ACTIVE',
+    })
+    if (session) activeExistingQuery.session(session)
+    const activeExisting = await activeExistingQuery
+    if (activeExisting) {
+      throw new MentorshipServiceError(409, 'An active mentorship already exists between these users')
+    }
+
+    let mentorshipDoc
+    try {
+      const created = await Mentorship.create(
+        [
+          {
+            menteeId: transitionedReq.menteeId,
+            mentorId: transitionedReq.mentorId,
+            requestId: transitionedReq._id,
+            status: 'ACTIVE',
+          },
+        ],
+        session ? { session } : undefined
+      )
+      mentorshipDoc = created[0]!
+    } catch (err: unknown) {
+      if ((err as { code?: number }).code === 11000) {
+        throw new MentorshipServiceError(409, 'An active mentorship already exists between these users')
+      }
+      throw err
+    }
+
+    // Ensure canonical 1-on-1 Conversation exists atomically inside the acceptance transaction
+    await getOrCreateConversation(
+      transitionedReq.menteeId.toString(),
+      transitionedReq.mentorId.toString(),
+      { mentorshipId: mentorshipDoc._id as Types.ObjectId, session }
+    )
+
+    await enqueueTransactionalNotification(
+      transitionedReq.menteeId.toString(),
+      'REQUEST_ACCEPTED',
+      'Mentorship Request Accepted',
+      `${mentor.name} accepted your mentorship request! You can now start messaging and booking sessions.`,
+      '/mentorships',
+      { requestId: transitionedReq.id, mentorshipId: mentorshipDoc.id },
+      { dedupeKey: `mentorship_acc:${transitionedReq.id}`, session }
+    )
+
+    return { request: transitionedReq, mentorship: mentorshipDoc }
   })
 
-  await createNotification(
-    req.menteeId.toString(),
-    'REQUEST_ACCEPTED',
-    'Mentorship Request Accepted',
-    'Your mentorship request has been accepted! You can now start messaging and booking sessions.',
-    '/mentorships',
-    { requestId: req.id, mentorshipId: mentorship.id }
-  ).catch((err) => console.error('[Mentorship] Accept notification error:', err))
+  await processPendingNotificationOutbox().catch((err) =>
+    logger.error('[Mentorship] Outbox dispatch failed on acceptRequest', { error: err })
+  )
 
-  return { request: req, mentorship }
+  return result
 }
 
 export async function rejectRequest(mentorId: string, requestId: string) {
-  const req = await MentorshipRequest.findById(requestId)
-  if (!req) throw new MentorshipServiceError(404, 'Request not found')
-  if (req.mentorId.toString() !== mentorId) throw new MentorshipServiceError(403, 'Forbidden')
-  if (req.status !== 'PENDING') throw new MentorshipServiceError(400, 'Request is no longer pending')
-  req.status = 'REJECTED'
-  await req.save()
+  const mentorOid = assertObjectId(mentorId, 'mentor ID')
+  const reqOid = assertObjectId(requestId, 'request ID')
 
-  await createNotification(
-    req.menteeId.toString(),
-    'REQUEST_DECLINED',
-    'Mentorship Request Declined',
-    'Your mentorship request was declined.',
-    '/mentorships',
-    { requestId: req.id }
-  ).catch((err) => console.error('[Mentorship] Reject notification error:', err))
+  const { result } = await withOptionalTransaction(async (session) => {
+    const existingQuery = MentorshipRequest.findById(reqOid)
+    if (session) existingQuery.session(session)
+    const req = await existingQuery
+    if (!req) throw new MentorshipServiceError(404, 'Request not found')
+    if (req.mentorId.toString() !== mentorId) throw new MentorshipServiceError(403, 'Forbidden')
+    if (req.status !== 'PENDING') {
+      throw new MentorshipServiceError(400, 'Request is no longer pending')
+    }
 
-  return req
+    const updated = await MentorshipRequest.findOneAndUpdate(
+      { _id: reqOid, mentorId: mentorOid, status: 'PENDING' },
+      { $set: { status: 'REJECTED' } },
+      { returnDocument: 'after', ...(session ? { session } : {}) }
+    )
+    if (!updated) {
+      throw new MentorshipServiceError(409, 'Request status changed concurrently')
+    }
+
+    await enqueueTransactionalNotification(
+      updated.menteeId.toString(),
+      'REQUEST_DECLINED',
+      'Mentorship Request Declined',
+      'Your mentorship request was declined.',
+      '/mentorships',
+      { requestId: updated.id },
+      { dedupeKey: `mentorship_rej:${updated.id}`, session }
+    )
+
+    return updated
+  })
+
+  await processPendingNotificationOutbox().catch((err) =>
+    logger.error('[Mentorship] Outbox dispatch failed on rejectRequest', { error: err })
+  )
+
+  return result
+}
+
+export async function endMentorship(
+  actorId: string,
+  actorRole: string,
+  mentorshipId: string,
+  reason?: string
+) {
+  const actorOid = assertObjectId(actorId, 'user ID')
+  const mentorshipOid = assertObjectId(mentorshipId, 'mentorship ID')
+
+  const { result } = await withOptionalTransaction(async (session) => {
+    const query = Mentorship.findById(mentorshipOid)
+    if (session) query.session(session)
+    const mentorship = await query
+    if (!mentorship) throw new MentorshipServiceError(404, 'Mentorship not found')
+
+    const isMember =
+      mentorship.mentorId.toString() === actorId ||
+      mentorship.menteeId.toString() === actorId
+    if (!isMember && actorRole !== 'ADMIN') {
+      throw new MentorshipServiceError(403, 'Forbidden')
+    }
+
+    if (mentorship.status !== 'ACTIVE') {
+      throw new MentorshipServiceError(400, 'Mentorship has already ended')
+    }
+
+    const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : undefined
+    const ended = await Mentorship.findOneAndUpdate(
+      { _id: mentorshipOid, status: 'ACTIVE' },
+      {
+        $set: {
+          status: 'ENDED',
+          endedAt: new Date(),
+          endedBy: actorOid,
+          ...(cleanReason ? { endReason: cleanReason } : {}),
+        },
+      },
+      { returnDocument: 'after', ...(session ? { session } : {}) }
+    )
+    if (!ended) {
+      throw new MentorshipServiceError(409, 'Mentorship status changed concurrently')
+    }
+
+    const targets = [ended.mentorId.toString(), ended.menteeId.toString()].filter(
+      (id) => id !== actorId
+    )
+    for (const targetId of targets) {
+      await enqueueTransactionalNotification(
+        targetId,
+        'MENTORSHIP_ENDED',
+        'Mentorship Ended',
+        'A mentorship relationship has been concluded. Historical messages and goals remain archived.',
+        '/mentorships',
+        { mentorshipId: ended.id },
+        { dedupeKey: `mentorship_end:${ended.id}:${targetId}`, session }
+      )
+    }
+
+    return ended
+  })
+
+  await processPendingNotificationOutbox().catch((err) =>
+    logger.error('[Mentorship] Outbox dispatch failed on endMentorship', { error: err })
+  )
+
+  return result
 }
 
 export async function getIncomingRequests(mentorId: string) {
+  assertObjectId(mentorId, 'mentor ID')
   return MentorshipRequest.find({ mentorId: new Types.ObjectId(mentorId), status: 'PENDING' })
     .populate('menteeId', 'name email role')
     .sort({ createdAt: -1 })
@@ -119,6 +344,7 @@ export async function getIncomingRequests(mentorId: string) {
 }
 
 export async function getSentRequests(menteeId: string) {
+  assertObjectId(menteeId, 'mentee ID')
   return MentorshipRequest.find({ menteeId: new Types.ObjectId(menteeId) })
     .populate('mentorId', 'name email role')
     .sort({ createdAt: -1 })
@@ -126,6 +352,7 @@ export async function getSentRequests(menteeId: string) {
 }
 
 export async function getActiveMentorships(userId: string) {
+  assertObjectId(userId, 'user ID')
   return Mentorship.find({
     $or: [{ menteeId: new Types.ObjectId(userId) }, { mentorId: new Types.ObjectId(userId) }],
     status: 'ACTIVE',

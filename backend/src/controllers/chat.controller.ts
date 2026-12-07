@@ -28,7 +28,15 @@ export async function fetchMessages(req: Request, res: Response, next: NextFunct
     const page = parseInt((req.query['page'] as string) ?? '1', 10)
     const limit = parseInt((req.query['limit'] as string) ?? '30', 10)
     const after = typeof req.query['after'] === 'string' ? req.query['after'] : undefined
-    const data = await getMessages(req.params['conversationId'] as string, req.user!.userId, page, limit, after)
+    const afterId = typeof req.query['afterId'] === 'string' ? req.query['afterId'] : undefined
+    const data = await getMessages(
+      req.params['conversationId'] as string,
+      req.user!.userId,
+      page,
+      limit,
+      after,
+      afterId
+    )
     res.status(200).json({ status: 'success', data })
   } catch (err) { handleError(err, res, next) }
 }

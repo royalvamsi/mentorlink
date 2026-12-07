@@ -26,8 +26,16 @@ const mentorshipRequestSchema = new Schema<IMentorshipRequest>(
   { timestamps: true }
 )
 
-// Compound index to detect duplicates
+// Compound index & partial unique constraint preventing concurrent duplicate PENDING requests
 mentorshipRequestSchema.index({ menteeId: 1, mentorId: 1, status: 1 })
+mentorshipRequestSchema.index(
+  { menteeId: 1, mentorId: 1 },
+  {
+    unique: true,
+    name: 'mentee_mentor_pending_unique',
+    partialFilterExpression: { status: 'PENDING' },
+  }
+)
 
 const MentorshipRequest = model<IMentorshipRequest>('MentorshipRequest', mentorshipRequestSchema)
 export default MentorshipRequest

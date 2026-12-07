@@ -10,6 +10,7 @@ import { setIo, createNotification } from '../services/notification.service'
 import Conversation from '../models/Conversation'
 import Mentorship from '../models/Mentorship'
 import { validateUserStatus } from '../middleware/verifyToken'
+import { logger } from '../utils/logger'
 
 // Map userId -> Set<socketId> (supports multiple active tabs per user)
 const onlineUsers = new Map<string, Set<string>>()
@@ -336,8 +337,15 @@ export function initSocket(httpServer: HttpServer) {
                 `Message from ${senderName}`,
                 preview,
                 '/chat',
-                { conversationId }
-              ).catch(() => {})
+                { conversationId },
+                { dedupeKey: `new_msg:${String(message['_id'])}:${recipientId}` }
+              ).catch((notifErr) =>
+                logger.error('[Socket] Failed to dispatch NEW_MESSAGE notification', {
+                  recipientId,
+                  conversationId,
+                  error: notifErr,
+                })
+              )
             }
           }
 

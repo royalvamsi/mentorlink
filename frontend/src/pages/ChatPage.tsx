@@ -172,9 +172,11 @@ export default function ChatPage() {
       if (!currentActive) return
       socket.emit('join_conversation', currentActive._id)
       const persisted = messagesRef.current.filter((m) => m.deliveryStatus !== 'failed' && !m._id.startsWith('temp_'))
-      const latestTimestamp = persisted.length > 0 ? persisted[persisted.length - 1]?.createdAt : undefined
+      const latestMsg = persisted.length > 0 ? persisted[persisted.length - 1] : undefined
+      const latestTimestamp = latestMsg?.createdAt
+      const latestMsgId = latestMsg?._id
       chatService
-        .getMessages(currentActive._id, 1, 100, latestTimestamp)
+        .getMessages(currentActive._id, 1, 100, latestTimestamp, latestMsgId)
         .then((missed) => {
           for (const msg of missed) {
             mergeIncomingMessage(msg)

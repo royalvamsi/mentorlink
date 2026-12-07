@@ -1,7 +1,7 @@
-import Conversation from '../models/Conversation'
+import Conversation, { buildParticipantKey } from '../models/Conversation'
 import Message from '../models/Message'
 import User from '../models/User'
-import { Types } from 'mongoose'
+import { Types, type ClientSession } from 'mongoose'
 import { AppError } from '../utils/AppError'
 
 export class ChatServiceError extends AppError {
@@ -11,7 +11,11 @@ export class ChatServiceError extends AppError {
   }
 }
 
-export async function getOrCreateConversation(userId1: string, userId2: string) {
+export async function getOrCreateConversation(
+  userId1: string,
+  userId2: string,
+  options: { mentorshipId?: Types.ObjectId; session?: ClientSession | null } = {}
+) {
   if (userId1 === userId2) {
     throw new ChatServiceError(400, 'Cannot start a conversation with yourself')
   }
@@ -19,22 +23,67 @@ export async function getOrCreateConversation(userId1: string, userId2: string) 
     throw new ChatServiceError(400, 'Invalid user ID')
   }
 
-  const targetUser = await User.findById(userId2)
+  const targetQuery = User.findById(userId2).select('_id isActive')
+  if (options.session) targetQuery.session(options.session)
+  const targetUser = await targetQuery
   if (!targetUser) {
     throw new ChatServiceError(404, 'User not found')
   }
 
-  const existing = await Conversation.findOne({
-    participants: { $all: [new Types.ObjectId(userId1), new Types.ObjectId(userId2)], $size: 2 }
+  const participantKey = buildParticipantKey(userId1, userId2)
+  const [sortedA, sortedB] = [userId1, userId2].sort()
+  const sortedParticipantOids = [new Types.ObjectId(sortedA), new Types.ObjectId(sortedB)]
+
+  const existingQuery = Conversation.findOne({
+    $or: [
+      { participantKey },
+      { participants: { $all: sortedParticipantOids, $size: 2 } },
+    ],
   }).populate('participants', 'name email role')
+  if (options.session) existingQuery.session(options.session)
+  const existing = await existingQuery
 
-  if (existing) return existing
+  if (existing) {
+    // Lazily populate canonical participantKey on legacy conversations if absent
+    if (!existing.participantKey) {
+      await Conversation.updateOne(
+        { _id: existing._id, participantKey: { $exists: false } },
+        { $set: { participantKey } },
+        options.session ? { session: options.session } : undefined
+      ).catch(() => {})
+    }
+    return existing
+  }
 
-  const conv = await Conversation.create({
-    participants: [new Types.ObjectId(userId1), new Types.ObjectId(userId2)]
-  })
+  if (targetUser.isActive === false) {
+    throw new ChatServiceError(403, 'Cannot start a new conversation with a suspended user')
+  }
 
-  return Conversation.findById(conv._id).populate('participants', 'name email role')
+  try {
+    const upserted = await Conversation.findOneAndUpdate(
+      { participantKey },
+      {
+        $setOnInsert: {
+          participants: sortedParticipantOids,
+          participantKey,
+          ...(options.mentorshipId ? { mentorshipId: options.mentorshipId } : {}),
+        },
+      },
+      {
+        upsert: true,
+        returnDocument: 'after',
+        ...(options.session ? { session: options.session } : {}),
+      }
+    ).populate('participants', 'name email role')
+    return upserted
+  } catch (err: unknown) {
+    if ((err as { code?: number })?.code === 11000) {
+      const winner = Conversation.findOne({ participantKey }).populate('participants', 'name email role')
+      if (options.session) winner.session(options.session)
+      return winner
+    }
+    throw err
+  }
 }
 
 export async function getMyConversations(userId: string) {
@@ -52,7 +101,8 @@ export async function getMessages(
   userId: string,
   page = 1,
   limit = 30,
-  after?: string
+  after?: string,
+  afterId?: string
 ) {
   if (!Types.ObjectId.isValid(conversationId)) {
     throw new ChatServiceError(400, 'Invalid conversation ID')
@@ -70,10 +120,23 @@ export async function getMessages(
     if (Number.isNaN(afterDate.getTime())) {
       throw new ChatServiceError(400, 'Invalid "after" timestamp filter')
     }
-    return Message.find({
-      conversationId: new Types.ObjectId(conversationId),
-      createdAt: { $gt: afterDate },
-    })
+    const filter: Record<string, unknown> =
+      afterId && Types.ObjectId.isValid(afterId)
+        ? {
+            conversationId: new Types.ObjectId(conversationId),
+            $or: [
+              { createdAt: { $gt: afterDate } },
+              { createdAt: afterDate, _id: { $gt: new Types.ObjectId(afterId) } },
+            ],
+          }
+        : {
+            // $gte avoids skipping same-millisecond messages when no afterId tie-breaker is provided;
+            // frontend cleanly deduplicates by _id and clientMessageId.
+            conversationId: new Types.ObjectId(conversationId),
+            createdAt: { $gte: afterDate },
+          }
+
+    return Message.find(filter)
       .sort({ createdAt: 1, _id: 1 })
       .limit(safeLimit)
       .populate('senderId', 'name role')

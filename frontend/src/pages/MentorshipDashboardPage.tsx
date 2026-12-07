@@ -24,8 +24,7 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function MentorshipDashboardPage() {
   const { user } = useAuth()
-  const isMentor = user?.role === 'SENIOR' || user?.role === 'ALUMNI' || user?.role === 'ADMIN'
-
+  const isMentor = user?.role === 'SENIOR' || user?.role === 'ALUMNI'
 
   const [incoming, setIncoming] = useState<MentorshipRequest[]>([])
   const [sentRequests, setSentRequests] = useState<MentorshipRequest[]>([])
@@ -33,6 +32,7 @@ export default function MentorshipDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [actionError, setActionError] = useState('')
   const [actionSuccess, setActionSuccess] = useState('')
+  const [confirmEndId, setConfirmEndId] = useState<string | null>(null)
 
   async function refresh() {
     setLoading(true)
@@ -87,6 +87,19 @@ export default function MentorshipDashboardPage() {
       await refresh()
     } catch (err) {
       if (axios.isAxiosError(err)) setActionError(err.response?.data?.message ?? 'Failed to cancel request')
+    }
+  }
+
+  async function handleEndMentorship(id: string) {
+    setActionError('')
+    setActionSuccess('')
+    try {
+      await mentorshipService.endMentorship(id)
+      setConfirmEndId(null)
+      setActionSuccess('Mentorship ended cleanly. Historical records remain archived.')
+      await refresh()
+    } catch (err) {
+      if (axios.isAxiosError(err)) setActionError(err.response?.data?.message ?? 'Failed to end mentorship')
     }
   }
 
@@ -177,6 +190,32 @@ export default function MentorshipDashboardPage() {
                             <MessageSquare className="w-3.5 h-3.5" />
                             <span>Chat</span>
                           </Link>
+                          {confirmEndId === m._id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleEndMentorship(m._id)}
+                                className="px-2.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                              >
+                                Confirm End
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmEndId(null)}
+                                className="px-2.5 py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-semibold"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmEndId(m._id)}
+                              className="px-3 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold"
+                            >
+                              End
+                            </button>
+                          )}
                         </div>
                       </div>
                     )

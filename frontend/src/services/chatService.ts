@@ -41,11 +41,12 @@ export const chatService = {
     conversationId: string,
     page = 1,
     limit = 30,
-    after?: string
+    after?: string,
+    afterId?: string
   ): Promise<Message[]> {
     const res = await api.get<{ status: string; data: Message[] }>(
       `/api/chat/conversations/${conversationId}/messages`,
-      { params: { page, limit, ...(after ? { after } : {}) } }
+      { params: { page, limit, ...(after ? { after } : {}), ...(afterId ? { afterId } : {}) } }
     )
     return res.data.data
   },

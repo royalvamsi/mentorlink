@@ -5,7 +5,12 @@ import mongoose, { Schema, model, Types, type ClientSession } from 'mongoose'
 import { AppError } from '../utils/AppError'
 import { emailService } from './email.service'
 import { withOptionalTransaction } from '../utils/dbTransaction'
-import { createNotification } from './notification.service'
+import {
+  enqueueTransactionalNotification,
+  processPendingNotificationOutbox,
+} from './notification.service'
+import { evictMatchingCache } from './matching.service'
+import { logger } from '../utils/logger'
 
 export class SchedulingError extends AppError {
   constructor(statusCode: number, message: string) {
@@ -141,6 +146,7 @@ export async function createAvailability(
       )
       return docs[0]!
     })
+    evictMatchingCache()
     return result
   })
 }
@@ -209,6 +215,7 @@ export async function updateAvailability(
       await slot.save(session ? { session } : undefined)
       return slot
     })
+    evictMatchingCache()
     return result
   })
 }
@@ -228,6 +235,7 @@ export async function deleteAvailability(id: string, mentorId: string, userRole?
   if (!deleted) {
     throw new SchedulingError(409, 'Cannot delete slot because it was just booked')
   }
+  evictMatchingCache()
 }
 
 // ─── Bookings ────────────────────────────────────────────────────────────────
@@ -278,7 +286,19 @@ export async function createBooking(menteeId: string, availabilityId: string, no
         ],
         session ? { session } : undefined
       )
-      return created[0]!
+      const createdBooking = created[0]!
+
+      await enqueueTransactionalNotification(
+        slot.mentorId.toString(),
+        'BOOKING_CONFIRMED',
+        'New Session Booked',
+        `A mentee booked a session for ${new Date(slot.startTime).toLocaleString()}.`,
+        '/scheduling',
+        { bookingId: createdBooking.id },
+        { dedupeKey: `booking_confirm:${createdBooking.id}`, session }
+      )
+
+      return createdBooking
     } catch (err: unknown) {
       // In standalone non-transaction mode, roll back Availability immediately
       if (!session) {
@@ -300,20 +320,14 @@ export async function createBooking(menteeId: string, availabilityId: string, no
     .populate('menteeId', 'name email role')
     .lean()
 
-  // Dispatch confirmation emails + notifications asynchronously after commit
+  // Flush outbox notification & dispatch confirmation emails safely after commit
+  await processPendingNotificationOutbox().catch((err) =>
+    logger.error('[Scheduling] Outbox dispatch failed on createBooking', { error: err })
+  )
+
   if (populated) {
     const mentorPop = populated.mentorId as { _id?: Types.ObjectId; name?: string; email?: string; role?: string }
     const menteePop = populated.menteeId as { _id?: Types.ObjectId; name?: string; email?: string; role?: string }
-    if (mentorPop?._id) {
-      await createNotification(
-        mentorPop._id.toString(),
-        'BOOKING_CONFIRMED',
-        'New Session Booked',
-        `${menteePop?.name ?? 'A mentee'} booked a session for ${new Date(populated.startTime).toLocaleString()}.`,
-        '/scheduling',
-        { bookingId: populated._id.toString() }
-      ).catch(() => {})
-    }
     if (menteePop?.email && mentorPop?.name) {
       emailService
         .sendBookingConfirmation(
@@ -338,6 +352,7 @@ export async function createBooking(menteeId: string, availabilityId: string, no
     }
   }
 
+  evictMatchingCache()
   return populated
 }
 
@@ -432,12 +447,30 @@ export async function updateBookingStatus(
         { $set: { isBooked: false } },
         session ? { session } : undefined
       )
+
+      const cancelTargets = [booking.mentorId.toString(), booking.menteeId.toString()].filter(
+        (targetId) => targetId !== userId
+      )
+      for (const targetId of cancelTargets) {
+        await enqueueTransactionalNotification(
+          targetId,
+          'BOOKING_CANCELLED',
+          'Session Cancelled',
+          `Your session scheduled for ${new Date(booking.startTime).toLocaleString()} was cancelled.`,
+          '/scheduling',
+          { bookingId: transitioned.id },
+          { dedupeKey: `booking_cancel:${transitioned.id}:${targetId}`, session }
+        )
+      }
     }
 
     return transitioned
   })
 
   if (status === 'CANCELLED') {
+    await processPendingNotificationOutbox().catch((err) =>
+      logger.error('[Scheduling] Outbox dispatch failed on updateBookingStatus', { error: err })
+    )
     const populated = await Booking.findById(updatedBooking._id)
       .populate('mentorId', 'name email')
       .populate('menteeId', 'name email')
@@ -445,19 +478,6 @@ export async function updateBookingStatus(
     if (populated) {
       const mentor = populated.mentorId as { _id?: Types.ObjectId; name?: string; email?: string }
       const mentee = populated.menteeId as { _id?: Types.ObjectId; name?: string; email?: string }
-      const targets = [mentor?._id?.toString(), mentee?._id?.toString()].filter(
-        (id): id is string => Boolean(id) && id !== userId
-      )
-      for (const targetId of targets) {
-        await createNotification(
-          targetId,
-          'BOOKING_CANCELLED',
-          'Session Cancelled',
-          `Your session scheduled for ${new Date(populated.startTime).toLocaleString()} was cancelled.`,
-          '/scheduling',
-          { bookingId: populated._id.toString() }
-        ).catch(() => {})
-      }
       if (mentee?.email && mentor?.name) {
         emailService
           .sendBookingCancellation(
@@ -483,5 +503,6 @@ export async function updateBookingStatus(
     }
   }
 
+  evictMatchingCache()
   return updatedBooking
 }

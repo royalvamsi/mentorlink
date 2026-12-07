@@ -46,4 +46,11 @@ export const mentorshipService = {
     const res = await api.get<{ status: string; data: ActiveMentorship[] }>('/api/mentorships/active')
     return res.data.data
   },
+  async endMentorship(id: string, reason?: string): Promise<ActiveMentorship> {
+    const res = await api.patch<{ status: string; data: ActiveMentorship }>(
+      `/api/mentorships/${id}/end`,
+      { reason }
+    )
+    return res.data.data
+  },
 }
