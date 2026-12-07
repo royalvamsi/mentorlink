@@ -46,8 +46,12 @@ export async function globalSearch(
   page = 1,
   pageSize = 15,
 ): Promise<SearchResponse> {
-  query = (query ?? '').trim()
+  query = (query ?? '').trim().slice(0, 100)
   if (query.length < 2) return { results: [], total: 0, query, type }
+
+  const safePage = Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1
+  const safePageSize =
+    Number.isFinite(pageSize) && pageSize >= 1 ? Math.min(50, Math.floor(pageSize)) : 15
 
   // Sanitize before passing to MongoDB regex to prevent ReDoS
   const safeQuery = escapeRegex(query)
@@ -56,8 +60,16 @@ export async function globalSearch(
 
   // ─── Mentors / Users ────────────────────────────────────────────────────────
   if (type === 'all' || type === 'mentors') {
-    // First find matching profiles (skills / interests / dept)
+    const activeMentorUsers = await User.find({
+      role: { $in: ['SENIOR', 'ALUMNI'] },
+      isActive: { $ne: false },
+    })
+      .select('_id')
+      .lean()
+    const activeMentorIds = activeMentorUsers.map((u) => u._id)
+
     const matchingProfiles = await Profile.find({
+      userId: { $in: activeMentorIds },
       $or: [
         { department: regex },
         { skills: regex },
@@ -65,18 +77,26 @@ export async function globalSearch(
         { careerInterests: regex },
         { mentorshipGoals: regex },
       ],
-    }).select('userId department skills').limit(10).lean()
+    })
+      .select('userId department skills')
+      .limit(25)
+      .lean()
 
-    const profileMatchedIds = matchingProfiles.map(p => p.userId)
+    const profileMatchedIds = matchingProfiles.map((p) => p.userId)
 
-    // Merge: name/email match OR profile field match
+    // Merge: name match OR profile field match (strictly active SENIOR/ALUMNI)
     const users = await User.find({
       role: { $in: ['SENIOR', 'ALUMNI'] },
+      isActive: { $ne: false },
       $or: [
         { name: regex },
         { _id: { $in: profileMatchedIds } },
       ],
-    }).select('name role').limit(10).lean()
+    })
+      .select('name role')
+      .sort({ name: 1, _id: 1 })
+      .limit(25)
+      .lean()
 
     const userIds = users.map(u => u._id as Types.ObjectId)
     const profiles = await Profile.find({ userId: { $in: userIds } })
@@ -138,8 +158,8 @@ export async function globalSearch(
   }
 
   const total = results.length
-  const skip = (page - 1) * pageSize
-  const paginated = results.slice(skip, skip + pageSize)
+  const skip = (safePage - 1) * safePageSize
+  const paginated = results.slice(skip, skip + safePageSize)
 
   return { results: paginated, total, query, type }
 }

@@ -15,28 +15,29 @@ export default function MentorDiscoveryPage() {
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal] = useState(0)
+  const [error, setError] = useState<string | null>(null)
 
   const fetchMentors = useCallback(async (p = 1) => {
     setLoading(true)
+    setError(null)
     try {
       const result = await mentorService.getMentors({
         search: search || undefined,
         skills: skillFilter || undefined,
         department: deptFilter || undefined,
+        role: roleFilter !== 'ALL' ? roleFilter : undefined,
         page: p,
       })
-      
-      let filtered = result.mentors
-      if (roleFilter !== 'ALL') {
-        filtered = filtered.filter(m => m.role === roleFilter)
-      }
 
-      setMentors(filtered)
+      setMentors(result.mentors)
       setTotalPages(result.totalPages)
       setTotal(result.total)
-      setPage(p)
+      setPage(result.page ?? p)
     } catch {
       setMentors([])
+      setTotal(0)
+      setTotalPages(1)
+      setError('Failed to load mentors. Please try again.')
     } finally {
       setLoading(false)
     }
@@ -187,6 +188,19 @@ export default function MentorDiscoveryPage() {
             {loading ? 'Finding mentors...' : `${total} mentor${total !== 1 ? 's' : ''} available`}
           </p>
         </div>
+
+        {error && (
+          <div className="mb-6 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-between">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => fetchMentors(page)}
+              className="underline font-bold hover:text-rose-900 ml-3"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

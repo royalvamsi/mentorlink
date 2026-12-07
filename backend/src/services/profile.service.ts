@@ -4,6 +4,7 @@ import { ProfileData, PublicProfile } from '../types/profile.types'
 import { Types } from 'mongoose'
 import { AppError } from '../utils/AppError'
 import { normalizeSafeHttpUrl } from '../utils/urlValidator'
+import { evictMatchingCache } from './matching.service'
 
 export class ProfileServiceError extends AppError {
   constructor(statusCode: number, message: string) {
@@ -132,6 +133,9 @@ export async function updateMyProfile(userId: string, data: ProfileData): Promis
     { $set: cleaned },
     { new: true, upsert: true, runValidators: true }
   )
+
+  // Invalidate cached match recommendations (mentor skills/interests or mentee goals may have changed)
+  evictMatchingCache()
 
   return {
     userId,

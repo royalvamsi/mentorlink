@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   'MENTORSHIP_SEND_REQUEST',
   'MENTORSHIP_ACCEPT_REJECT',
   'MENTORSHIP_INCOMING_VIEW',
+  'MENTORSHIP_END_ANY',
 
   // Content Moderation
   'FORUM_POST_CREATE',
@@ -64,15 +65,13 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'FORUM_POST_CREATE',
   ],
 
+  /**
+   * ADMIN holds platform governance and moderation capabilities.
+   * Admin privileges intentionally do NOT imply mentor or mentee eligibility.
+   */
   ADMIN: [
-    'AVAILABILITY_MANAGE',
-    'BOOKING_CREATE',
-    'BOOKING_MANAGE_OWN',
     'BOOKING_OVERRIDE',
-    'MENTORSHIP_RECEIVE_REQUEST',
-    'MENTORSHIP_SEND_REQUEST',
-    'MENTORSHIP_ACCEPT_REJECT',
-    'MENTORSHIP_INCOMING_VIEW',
+    'MENTORSHIP_END_ANY',
     'FORUM_POST_CREATE',
     'FORUM_MODERATE',
     'FILE_DELETE_ANY',
