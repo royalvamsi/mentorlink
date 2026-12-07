@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { mentorService, type MentorProfile } from '../services/mentorService'
 import { useAuth } from '../context/AuthContext'
-import { Navbar } from '../components/Navbar'
+import { getSafeExternalUrl } from '../utils/safeUrl'
 import {
   ShieldCheck,
   Star,
@@ -43,7 +43,6 @@ export default function MentorProfilePage() {
 
   if (error || !mentor) return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
-      <Navbar />
       <div className="flex-1 flex items-center justify-center p-6">
         <div className="text-center bg-white border border-slate-200 rounded-3xl p-8 max-w-sm w-full shadow-xs">
           <p className="text-slate-600 mb-4 text-sm">{error || 'Mentor not found.'}</p>
@@ -59,11 +58,11 @@ export default function MentorProfilePage() {
   )
 
   const { name, role, profile } = mentor
+  const safeLinkedIn = getSafeExternalUrl(profile.linkedIn)
+  const safeGithub = getSafeExternalUrl(profile.github)
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 w-full">
         {/* Back Link */}
         <button
@@ -179,26 +178,26 @@ export default function MentorProfilePage() {
         )}
 
         {/* Links */}
-        {(profile.linkedIn || profile.github) && (
+        {(safeLinkedIn || safeGithub) && (
           <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-xs">
             <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Social & Portfolio Links</h2>
             <div className="flex gap-4">
-              {profile.linkedIn && (
+              {safeLinkedIn && (
                 <a
-                  href={profile.linkedIn}
+                  href={safeLinkedIn}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-700 transition"
                 >
                   <span>LinkedIn Profile</span>
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               )}
-              {profile.github && (
+              {safeGithub && (
                 <a
-                  href={profile.github}
+                  href={safeGithub}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-700 transition"
                 >
                   <span>GitHub Profile</span>

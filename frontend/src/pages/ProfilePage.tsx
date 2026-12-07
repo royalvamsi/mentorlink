@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { profileService, type UserProfile } from '../services/profileService'
 import { useAuth } from '../context/AuthContext'
-import { Navbar } from '../components/Navbar'
+import { getSafeExternalUrl } from '../utils/safeUrl'
 import {
   User,
   ShieldCheck,
@@ -25,14 +25,16 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    profileService.getMyProfile()
-      .then((p) => { setProfile(p); setLoading(false) })
-      .catch(() => setLoading(false))
+    profileService
+      .getMyProfile()
+      .then(setProfile)
+      .catch(() => null)
+      .finally(() => setLoading(false))
   }, [])
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="flex-1 flex items-center justify-center py-24">
         <div className="w-8 h-8 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
       </div>
     )
@@ -40,11 +42,11 @@ export default function ProfilePage() {
 
   const p = profile?.profile ?? {}
   const isEmpty = !p.bio && !(p.skills?.length) && !p.department
+  const safeLinkedIn = getSafeExternalUrl(p.linkedIn)
+  const safeGithub = getSafeExternalUrl(p.github)
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
+    <div className="flex flex-col selection:bg-indigo-500 selection:text-white">
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex items-center justify-between gap-4 mb-6">
           <div>
@@ -170,15 +172,15 @@ export default function ProfilePage() {
         )}
 
         {/* Links */}
-        {(p.linkedIn || p.github) && (
+        {(safeLinkedIn || safeGithub) && (
           <div className="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-xs">
             <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Professional Profiles</h3>
             <div className="flex gap-4 flex-wrap">
-              {p.linkedIn && (
+              {safeLinkedIn && (
                 <a
-                  href={p.linkedIn}
+                  href={safeLinkedIn}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold transition"
                 >
                   <Globe className="w-3.5 h-3.5 text-indigo-600" />
@@ -186,11 +188,11 @@ export default function ProfilePage() {
                   <ExternalLink className="w-3 h-3 text-slate-400" />
                 </a>
               )}
-              {p.github && (
+              {safeGithub && (
                 <a
-                  href={p.github}
+                  href={safeGithub}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-bold transition"
                 >
                   <Globe className="w-3.5 h-3.5 text-slate-800" />

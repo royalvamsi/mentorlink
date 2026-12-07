@@ -9,6 +9,14 @@ export interface IUser extends Document {
   email: string
   password: string
   role: UserRole
+  /** When false the account is suspended — all authenticated requests will be rejected. */
+  isActive: boolean
+  /**
+   * Monotonically increasing counter embedded in every JWT.
+   * Incrementing this field instantly invalidates all previously issued tokens
+   * (role changes, account suspension) without needing a server-side blocklist.
+   */
+  tokenVersion: number
   passwordResetToken?: string
   passwordResetExpires?: Date
   createdAt: Date
@@ -63,6 +71,17 @@ const userSchema = new Schema<IUser>(
       },
       required: [true, 'Role is required'],
     },
+
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      select: false, // never returned in API responses
+    },
   },
   {
     timestamps: true, // adds createdAt and updatedAt automatically
@@ -90,7 +109,8 @@ userSchema.methods.comparePassword = function (
 // ─── Indexes ─────────────────────────────────────────────────────────────────
 
 // email is already indexed by `unique: true`
-// Add further indexes here when querying by other fields becomes frequent
+// Compound index for role-based queries, discovery, and matching
+userSchema.index({ role: 1, isActive: 1 })
 
 // ─── Model ───────────────────────────────────────────────────────────────────
 

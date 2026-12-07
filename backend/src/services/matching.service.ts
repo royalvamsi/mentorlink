@@ -61,16 +61,41 @@ const WEIGHTS = {
   availability: 0.05,
 }
 
+// In-memory LRU recommendation cache (1 minute TTL per mentee)
+interface CacheEntry {
+  matches: MentorMatch[]
+  expiresAt: number
+}
+const matchingCache = new Map<string, CacheEntry>()
+const MATCH_CACHE_TTL_MS = 60_000
+
+export function evictMatchingCache(menteeId?: string): void {
+  if (menteeId) {
+    matchingCache.delete(menteeId)
+  } else {
+    matchingCache.clear()
+  }
+}
+
 export async function getMatchedMentors(menteeId: string, limit = 10): Promise<MentorMatch[]> {
+  const nowMs = Date.now()
+  const cached = matchingCache.get(menteeId)
+  if (cached && cached.expiresAt > nowMs) {
+    return cached.matches.slice(0, limit)
+  }
+
   // Get mentee profile
   const menteeProfile = await Profile.findOne({ userId: new Types.ObjectId(menteeId) }).lean()
-  const menteeUser = await User.findById(menteeId).select('name role').lean()
 
-  // Get all eligible mentors (SENIOR, ALUMNI) with profiles
+  // Pre-filter: only active mentors (including legacy docs without isActive field), bounded to top 100
   const mentorUsers = await User.find({
     _id: { $ne: new Types.ObjectId(menteeId) },
-    role: { $in: ['SENIOR', 'ALUMNI', 'ADMIN'] },  // admin can also appear as mentors
-  }).select('name role').lean()
+    role: { $in: ['SENIOR', 'ALUMNI', 'ADMIN'] },
+    isActive: { $ne: false },
+  })
+    .select('name role')
+    .limit(100)
+    .lean()
 
   if (!mentorUsers.length) return []
 
@@ -138,5 +163,11 @@ export async function getMatchedMentors(menteeId: string, limit = 10): Promise<M
     })
   }
 
-  return matches.sort((a, b) => b.score - a.score).slice(0, limit)
+  const sorted = matches.sort((a, b) => b.score - a.score)
+  matchingCache.set(menteeId, {
+    matches: sorted,
+    expiresAt: Date.now() + MATCH_CACHE_TTL_MS,
+  })
+
+  return sorted.slice(0, limit)
 }

@@ -1,4 +1,6 @@
 import { Request, Response, NextFunction } from 'express'
+import fs from 'fs'
+import path from 'path'
 import {
   saveFile,
   listFiles,
@@ -6,10 +8,12 @@ import {
   verifyFileAccess,
   incrementDownload,
   deleteFile,
+  createDownloadTicket,
+  validateAndConsumeTicket,
   FileError,
 } from '../services/file.service'
+import { validateUserStatus } from '../middleware/verifyToken'
 import { UPLOAD_DIR } from '../config/upload'
-import path from 'path'
 import type { FileCategory } from '../models/SharedFile'
 
 function handleErr(err: unknown, res: Response, next: NextFunction): void {
@@ -18,6 +22,36 @@ function handleErr(err: unknown, res: Response, next: NextFunction): void {
     return
   }
   next(err)
+}
+
+function cleanupUploadedTempFile(file?: Express.Multer.File): void {
+  if (!file?.path) return
+  try {
+    if (fs.existsSync(file.path)) {
+      fs.unlinkSync(file.path)
+    }
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
+export async function createFileTicket(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const fileId = req.params['id'] as string
+    const file = await getFileRecord(fileId)
+    const userId = req.user!.userId
+
+    const hasAccess = await verifyFileAccess(file, userId, req.user?.role)
+    if (!hasAccess) {
+      res.status(403).json({ status: 'error', message: 'Forbidden' })
+      return
+    }
+
+    const ticket = createDownloadTicket(fileId, userId, req.user?.tokenVersion ?? 0)
+    res.status(200).json({ status: 'success', data: { ticket } })
+  } catch (err) {
+    handleErr(err, res, next)
+  }
 }
 
 export async function uploadFile(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -42,6 +76,7 @@ export async function uploadFile(req: Request, res: Response, next: NextFunction
     )
     res.status(201).json({ status: 'success', data })
   } catch (err) {
+    cleanupUploadedTempFile(req.file)
     handleErr(err, res, next)
   }
 }
@@ -58,18 +93,57 @@ export async function getFiles(req: Request, res: Response, next: NextFunction):
 
 export async function downloadFile(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const file = await getFileRecord(req.params['id'] as string)
-    const userId = req.user!.userId
+    const fileId = req.params['id'] as string
+    const file = await getFileRecord(fileId)
 
-    const hasAccess = await verifyFileAccess(file, userId)
-    if (!hasAccess) {
-      res.status(403).json({ status: 'error', message: 'Forbidden' })
+    const ticket = req.query['ticket'] as string | undefined
+    if (ticket) {
+      const ticketResult = validateAndConsumeTicket(ticket, fileId)
+      if (!ticketResult.valid || !ticketResult.userId) {
+        res.status(401).json({ status: 'error', message: 'Invalid or expired download ticket' })
+        return
+      }
+      // Verify the ticket owner has not been suspended or logged out since ticket issuance
+      const userStatus = await validateUserStatus(
+        ticketResult.userId,
+        ticketResult.tokenVersion ?? 0
+      )
+      if (!userStatus.valid) {
+        res.status(userStatus.statusCode || 403).json({
+          status: 'error',
+          message: userStatus.error || 'Access denied',
+        })
+        return
+      }
+      // Re-verify file access policy for defense-in-depth
+      const hasAccess = await verifyFileAccess(file, ticketResult.userId, userStatus.role)
+      if (!hasAccess) {
+        res.status(403).json({ status: 'error', message: 'Forbidden' })
+        return
+      }
+    } else if (req.user?.userId) {
+      const hasAccess = await verifyFileAccess(file, req.user.userId, req.user.role)
+      if (!hasAccess) {
+        res.status(403).json({ status: 'error', message: 'Forbidden' })
+        return
+      }
+    } else {
+      res.status(401).json({ status: 'error', message: 'Authentication or download ticket required' })
+      return
+    }
+
+    // Prevent path traversal by strictly constraining resolved file path inside UPLOAD_DIR
+    const safeStoredName = path.basename(file.storedName)
+    const uploadRoot = path.resolve(UPLOAD_DIR)
+    const filePath = path.resolve(uploadRoot, safeStoredName)
+    if (!filePath.startsWith(uploadRoot + path.sep) || !fs.existsSync(filePath)) {
+      res.status(404).json({ status: 'error', message: 'File binary not found on storage' })
       return
     }
 
     await incrementDownload(String(file._id))
-    const filePath = path.join(UPLOAD_DIR, file.storedName)
-    res.download(filePath, file.originalName)
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.download(filePath, path.basename(file.originalName))
   } catch (err) {
     handleErr(err, res, next)
   }
@@ -77,7 +151,7 @@ export async function downloadFile(req: Request, res: Response, next: NextFuncti
 
 export async function removeFile(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await deleteFile(req.params['id'] as string, req.user!.userId)
+    await deleteFile(req.params['id'] as string, req.user!.userId, req.user?.role)
     res.status(200).json({ status: 'success', message: 'File deleted' })
   } catch (err) {
     handleErr(err, res, next)

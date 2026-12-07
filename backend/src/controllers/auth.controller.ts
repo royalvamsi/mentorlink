@@ -5,6 +5,7 @@ import {
   getMeUser,
   forgotPasswordUser,
   resetPasswordUser,
+  logoutUser,
   AuthServiceError,
 } from '../services/auth.service'
 import {
@@ -90,12 +91,13 @@ export async function getMe(
   next: NextFunction
 ): Promise<void> {
   try {
-    const result = await getMeUser(req.user!.userId)
+    const result = await getMeUser(req.user!.userId, req.tokenRole ?? req.user?.role)
     res.status(200).json({ status: 'success', data: result })
   } catch (err) {
     handleError(err, res, next)
   }
 }
+
 
 // ─── Forgot Password ─────────────────────────────────────────────────────────
 
@@ -135,6 +137,29 @@ export async function resetPassword(
 ): Promise<void> {
   try {
     const result = await resetPasswordUser(req.body)
+    res.status(200).json({
+      status: 'success',
+      message: result.message,
+    })
+  } catch (err) {
+    handleError(err, res, next)
+  }
+}
+
+// ─── Logout ──────────────────────────────────────────────────────────────────
+
+/**
+ * POST /api/auth/logout
+ *
+ * Invalidate session tokenVersion on the server and terminates active WebSockets.
+ */
+export async function logout(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const result = await logoutUser(req.user!.userId)
     res.status(200).json({
       status: 'success',
       message: result.message,

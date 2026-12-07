@@ -18,8 +18,11 @@ function handleErr(err: unknown, res: Response, next: NextFunction): void {
 
 export async function addAvailability(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { startTime, endTime } = req.body as { startTime: string; endTime: string }
-    if (!startTime || !endTime) { res.status(400).json({ status: 'error', message: 'startTime and endTime required' }); return }
+    const { startTime, endTime } = req.body as { startTime?: string; endTime?: string }
+    if (!startTime || !endTime || typeof startTime !== 'string' || typeof endTime !== 'string') {
+      res.status(400).json({ status: 'error', message: 'startTime and endTime required' })
+      return
+    }
     const data = await createAvailability(req.user!.userId, new Date(startTime), new Date(endTime))
     res.status(201).json({ status: 'success', data })
   } catch (err) { handleErr(err, res, next) }
@@ -35,19 +38,23 @@ export async function listAvailability(req: Request, res: Response, next: NextFu
 
 export async function editAvailability(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { startTime, endTime } = req.body as { startTime: string; endTime: string }
-    if (!startTime || !endTime) { res.status(400).json({ status: 'error', message: 'startTime and endTime required' }); return }
-    const data = await updateAvailability(req.params['id'] as string, req.user!.userId, new Date(startTime), new Date(endTime))
+    const { startTime, endTime } = req.body as { startTime?: string; endTime?: string }
+    if (!startTime || !endTime || typeof startTime !== 'string' || typeof endTime !== 'string') {
+      res.status(400).json({ status: 'error', message: 'startTime and endTime required' })
+      return
+    }
+    const data = await updateAvailability(req.params['id'] as string, req.user!.userId, new Date(startTime), new Date(endTime), req.user!.role)
     res.status(200).json({ status: 'success', data })
   } catch (err) { handleErr(err, res, next) }
 }
 
 export async function removeAvailability(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    await deleteAvailability(req.params['id'] as string, req.user!.userId)
+    await deleteAvailability(req.params['id'] as string, req.user!.userId, req.user!.role)
     res.status(200).json({ status: 'success', message: 'Slot deleted' })
   } catch (err) { handleErr(err, res, next) }
 }
+
 
 // ─── Bookings ─────────────────────────────────────────────────────────────────
 

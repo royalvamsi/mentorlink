@@ -10,7 +10,11 @@ import { env } from './env'
  */
 export async function connectDB(): Promise<void> {
   try {
-    const conn = await mongoose.connect(env.MONGO_URI)
+    const conn = await mongoose.connect(env.MONGO_URI, {
+      // Avoid implicit runtime index builds/collisions on startup in production;
+      // index changes in production must go through explicit migration scripts.
+      autoIndex: env.NODE_ENV !== 'production',
+    })
     console.log(`[DB] MongoDB connected: ${conn.connection.host}`)
   } catch (error) {
     console.error('[DB] Connection failed:', error)

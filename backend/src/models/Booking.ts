@@ -40,7 +40,18 @@ const bookingSchema = new Schema<IBooking>(
 
 bookingSchema.index({ mentorId: 1, startTime: 1 })
 bookingSchema.index({ menteeId: 1, startTime: 1 })
-bookingSchema.index({ availabilityId: 1 }, { unique: true }) // one booking per slot
+bookingSchema.index({ mentorId: 1, status: 1, startTime: 1 })
+bookingSchema.index({ menteeId: 1, status: 1, startTime: 1 })
+bookingSchema.index(
+  { availabilityId: 1 },
+  {
+    name: 'availabilityId_active_unique',
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ['PENDING', 'CONFIRMED', 'COMPLETED', 'NO_SHOW'] },
+    },
+  }
+) // one non-cancelled booking per slot; cancelled bookings preserved in history
 
 const Booking = model<IBooking>('Booking', bookingSchema)
 export default Booking

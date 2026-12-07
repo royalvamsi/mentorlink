@@ -1,5 +1,12 @@
 import { Router } from 'express'
-import { register, login, getMe, forgotPassword, resetPassword } from '../controllers/auth.controller'
+import {
+  register,
+  login,
+  getMe,
+  forgotPassword,
+  resetPassword,
+  logout,
+} from '../controllers/auth.controller'
 import { verifyToken } from '../middleware/verifyToken'
 
 const router = Router()
@@ -27,6 +34,12 @@ router.post('/forgot-password', forgotPassword)
  * Resets user password using a valid reset token.
  */
 router.post('/reset-password', resetPassword)
+
+/**
+ * POST /api/auth/logout
+ * Invalidate current session and disconnects WebSockets on the server.
+ */
+router.post('/logout', verifyToken, logout)
 
 /**
  * GET /api/auth/me
