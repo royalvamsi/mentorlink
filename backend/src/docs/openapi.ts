@@ -221,11 +221,33 @@ export const openApiSpec = {
     },
     '/api/mentors': {
       get: {
-        summary: 'List and filter available mentors with recommendation scoring',
+        summary: 'List and filter active mentors (SENIOR/ALUMNI) with real ratings & open slot counts',
         tags: ['Mentorship'],
         security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'role', in: 'query', required: false, schema: { type: 'string', enum: ['SENIOR', 'ALUMNI'] } },
+          { name: 'search', in: 'query', required: false, schema: { type: 'string' } },
+          { name: 'skills', in: 'query', required: false, schema: { type: 'string' } },
+          { name: 'department', in: 'query', required: false, schema: { type: 'string' } },
+          { name: 'page', in: 'query', required: false, schema: { type: 'integer', default: 1 } },
+        ],
         responses: {
-          200: { description: 'List of mentors matching filter criteria' },
+          200: { description: 'Paginated list of active mentors' },
+        },
+      },
+    },
+    '/api/mentorships/{id}/end': {
+      patch: {
+        summary: 'End an active mentorship relationship cleanly while preserving history',
+        tags: ['Mentorship'],
+        security: [{ BearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Mentorship ended and counterparty notified' },
+          400: { description: 'Already ended or invalid ID' },
+          403: { description: 'Not a participant or ADMIN' },
         },
       },
     },
@@ -249,6 +271,7 @@ export const openApiSpec = {
           { name: 'page', in: 'query', required: false, schema: { type: 'integer', default: 1 } },
           { name: 'limit', in: 'query', required: false, schema: { type: 'integer', default: 30, maximum: 100 } },
           { name: 'after', in: 'query', required: false, schema: { type: 'string', format: 'date-time' } },
+          { name: 'afterId', in: 'query', required: false, schema: { type: 'string' } },
         ],
         responses: {
           200: { description: 'Message history' },

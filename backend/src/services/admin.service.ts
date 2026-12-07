@@ -1,5 +1,6 @@
 import Report from '../models/Report'
 import User from '../models/User'
+import Message from '../models/Message'
 import { Post, Comment } from '../models/Forum'
 import mongoose, { Schema, model, Types } from 'mongoose'
 import type { ReportTargetType, ReportReason, ReportStatus } from '../models/Report'
@@ -8,6 +9,8 @@ import { disconnectUserSockets } from '../socket/socketHandler'
 import { AppError } from '../utils/AppError'
 import { withOptionalTransaction } from '../utils/dbTransaction'
 import { recordAuditLog } from './audit.service'
+import { evictMatchingCache } from './matching.service'
+import { collectDescendantCommentIds } from './forum.service'
 
 /** Escape regex special chars to prevent ReDoS injection */
 function escapeRegex(str: string): string {
@@ -57,6 +60,24 @@ export async function submitReport(
   description?: string
 ) {
   assertValidObjectId(targetId, 'target ID')
+  const validTargets: ReportTargetType[] = ['USER', 'POST', 'COMMENT', 'MESSAGE']
+  if (!validTargets.includes(targetType)) {
+    throw new AdminError(400, `targetType must be one of: ${validTargets.join(', ')}`)
+  }
+  if (targetType === 'USER' && targetId === reporterId) {
+    throw new AdminError(400, 'You cannot report your own account')
+  }
+
+  let targetExists = false
+  if (targetType === 'USER') targetExists = Boolean(await User.exists({ _id: targetId }))
+  else if (targetType === 'POST') targetExists = Boolean(await Post.exists({ _id: targetId }))
+  else if (targetType === 'COMMENT') targetExists = Boolean(await Comment.exists({ _id: targetId }))
+  else if (targetType === 'MESSAGE') targetExists = Boolean(await Message.exists({ _id: targetId }))
+
+  if (!targetExists) {
+    throw new AdminError(404, `Reported ${targetType.toLowerCase()} not found`)
+  }
+
   try {
     return await Report.create({
       reporterId: new Types.ObjectId(reporterId),
@@ -219,6 +240,7 @@ export async function updateUserRole(
 
   // Revoke session cache & active sockets immediately after commit
   evictUserCache(targetUserId)
+  evictMatchingCache()
   disconnectUserSockets(targetUserId, 'Your role has been updated. Please sign in again.')
 
   console.log(
@@ -287,6 +309,7 @@ export async function patchUserStatus(
   })
 
   evictUserCache(targetUserId)
+  evictMatchingCache()
   if (!isActive) {
     disconnectUserSockets(targetUserId, 'Your account has been suspended by an administrator.')
   }
@@ -331,7 +354,24 @@ export async function removeComment(commentId: string, adminId?: string, correla
     if (session) query.session(session)
     const comment = await query
     if (!comment) throw new AdminError(404, 'Comment not found')
-    await comment.deleteOne(session ? { session } : undefined)
+
+    const idsToDelete = await collectDescendantCommentIds(
+      comment._id as Types.ObjectId,
+      comment.postId,
+      session
+    )
+    const deleteRes = await Comment.deleteMany(
+      { _id: { $in: idsToDelete } },
+      session ? { session } : undefined
+    )
+
+    const postQuery = Post.findById(comment.postId)
+    if (session) postQuery.session(session)
+    const post = await postQuery
+    if (post) {
+      post.commentCount = Math.max(0, (post.commentCount ?? 0) - deleteRes.deletedCount)
+      await post.save(session ? { session } : undefined)
+    }
 
     await recordAuditLog(
       {
@@ -341,7 +381,11 @@ export async function removeComment(commentId: string, adminId?: string, correla
         targetType: 'COMMENT',
         targetId: commentId,
         correlationId,
-        metadata: { postId: comment.postId.toString(), authorId: comment.authorId.toString() },
+        metadata: {
+          postId: comment.postId.toString(),
+          authorId: comment.authorId.toString(),
+          deletedCount: deleteRes.deletedCount,
+        },
       },
       session
     )
