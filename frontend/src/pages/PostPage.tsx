@@ -2,7 +2,6 @@ import { useState, useEffect, type FormEvent } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { forumService, type Post, type Comment } from '../services/forumService'
-import { Navbar } from '../components/Navbar'
 import axios from 'axios'
 import {
   MessageSquare,
@@ -113,7 +112,6 @@ export default function PostPage() {
   if (error || !post) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
-        <Navbar />
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="text-center bg-white border border-slate-200 rounded-3xl p-8 max-w-sm w-full shadow-xs">
             <p className="text-slate-600 mb-4 text-sm">{error || 'Post not found.'}</p>
@@ -136,8 +134,6 @@ export default function PostPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 w-full">
         {/* Back Button */}
         <button

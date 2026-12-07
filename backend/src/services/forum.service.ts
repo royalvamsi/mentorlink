@@ -58,6 +58,7 @@ export async function createPost(authorId: string, title: string, body: string, 
 export async function updatePost(
   id: string,
   authorId: string,
+  userRole: string,
   updates: { title?: string; body?: string; category?: string; tags?: string[] }
 ) {
   if (!Types.ObjectId.isValid(id)) {
@@ -65,7 +66,8 @@ export async function updatePost(
   }
   const post = await Post.findById(id)
   if (!post) throw new ForumError(404, 'Post not found')
-  if (post.authorId.toString() !== authorId) throw new ForumError(403, 'Forbidden')
+  // Only the post author or an ADMIN may edit
+  if (post.authorId.toString() !== authorId && userRole !== 'ADMIN') throw new ForumError(403, 'Forbidden')
   if (post.locked) throw new ForumError(400, 'Post is locked')
   if (updates.title) post.title = updates.title.trim()
   if (updates.body) post.body = updates.body.trim()
@@ -99,6 +101,29 @@ export async function toggleUpvotePost(id: string, userId: string) {
   await post.save()
   return { upvotes: post.upvotes.length }
 }
+
+export async function togglePinPost(id: string) {
+  if (!Types.ObjectId.isValid(id)) {
+    throw new ForumError(400, 'Invalid post ID')
+  }
+  const post = await Post.findById(id)
+  if (!post) throw new ForumError(404, 'Post not found')
+  post.pinned = !post.pinned
+  await post.save()
+  return post
+}
+
+export async function toggleLockPost(id: string) {
+  if (!Types.ObjectId.isValid(id)) {
+    throw new ForumError(400, 'Invalid post ID')
+  }
+  const post = await Post.findById(id)
+  if (!post) throw new ForumError(404, 'Post not found')
+  post.locked = !post.locked
+  await post.save()
+  return post
+}
+
 
 // ─── Comments ────────────────────────────────────────────────────────────────
 

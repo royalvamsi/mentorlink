@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { schedulingService, type AvailabilitySlot } from '../services/schedulingService'
 import { mentorService, type MentorProfile } from '../services/mentorService'
-import { Navbar } from '../components/Navbar'
 import axios from 'axios'
 import {
   Calendar,
@@ -66,8 +65,6 @@ export default function BookSessionPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-2xl mx-auto px-4 sm:px-6 py-8 w-full">
         {/* Back Link */}
         <button

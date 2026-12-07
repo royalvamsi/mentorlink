@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { mentorshipService, type MentorshipRequest, type ActiveMentorship } from '../services/mentorshipService'
 import { useAuth } from '../context/AuthContext'
-import { Navbar } from '../components/Navbar'
 import axios from 'axios'
 import {
   Users,
@@ -25,7 +24,8 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function MentorshipDashboardPage() {
   const { user } = useAuth()
-  const isMentor = user?.role === 'SENIOR' || user?.role === 'ALUMNI'
+  const isMentor = user?.role === 'SENIOR' || user?.role === 'ALUMNI' || user?.role === 'ADMIN'
+
 
   const [incoming, setIncoming] = useState<MentorshipRequest[]>([])
   const [sentRequests, setSentRequests] = useState<MentorshipRequest[]>([])
@@ -92,8 +92,6 @@ export default function MentorshipDashboardPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
           <div>

@@ -3,7 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { feedbackService, type FeedbackItem, type FeedbackStats } from '../services/feedbackService'
 import { schedulingService, type Booking } from '../services/schedulingService'
-import { Navbar } from '../components/Navbar'
 import axios from 'axios'
 import {
   Star,
@@ -127,8 +126,6 @@ export default function FeedbackPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
           <div>

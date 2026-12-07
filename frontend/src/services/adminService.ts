@@ -22,6 +22,8 @@ export interface AdminUser {
   name: string
   email: string
   role: string
+  /** isActive defaults to true for legacy records without the field */
+  isActive?: boolean
   createdAt: string
 }
 
@@ -55,6 +57,9 @@ export const adminService = {
   },
   async updateUserRole(id: string, role: string): Promise<void> {
     await api.patch(`/api/admin/users/${id}/role`, { role })
+  },
+  async updateUserStatus(id: string, isActive: boolean): Promise<void> {
+    await api.patch(`/api/admin/users/${id}/status`, { isActive })
   },
   async submitReport(targetType: ReportTargetType, targetId: string, reason: ReportReason, description?: string): Promise<void> {
     await api.post('/api/admin/reports', { targetType, targetId, reason, description })

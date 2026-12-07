@@ -106,19 +106,39 @@ export async function markRead(conversationId: string, userId: string) {
   )
 }
 
-export async function getUnreadCount(userId: string) {
+export async function getUnreadCount(userId: string): Promise<Record<string, number>> {
   if (!Types.ObjectId.isValid(userId)) {
     throw new ChatServiceError(400, 'Invalid user ID')
   }
-  const conversations = await Conversation.find({ participants: new Types.ObjectId(userId) }).select('_id').lean()
+  const userObjectId = new Types.ObjectId(userId)
+  const conversations = await Conversation.find({ participants: userObjectId })
+    .select('_id')
+    .lean()
+
+  const convIds = conversations.map((c) => c._id as Types.ObjectId)
+  if (!convIds.length) return {}
+
+  const results = await Message.aggregate<{ _id: Types.ObjectId; count: number }>([
+    {
+      $match: {
+        conversationId: { $in: convIds },
+        senderId: { $ne: userObjectId },
+        readBy: { $ne: userObjectId },
+      },
+    },
+    {
+      $group: {
+        _id: '$conversationId',
+        count: { $sum: 1 },
+      },
+    },
+  ])
+
   const counts: Record<string, number> = {}
-  for (const conv of conversations) {
-    const count = await Message.countDocuments({
-      conversationId: conv._id,
-      senderId: { $ne: new Types.ObjectId(userId) },
-      readBy: { $ne: new Types.ObjectId(userId) },
-    })
-    if (count > 0) counts[(conv._id as Types.ObjectId).toString()] = count
+  for (const row of results) {
+    if (row.count > 0) {
+      counts[row._id.toString()] = row.count
+    }
   }
   return counts
 }

@@ -66,12 +66,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     authService
       .getMe()
-      .then((user) => dispatch({ type: 'SET_USER', payload: { user, token } }))
+      .then((user) => {
+        const activeToken = user.token || token
+        if (user.token && user.token !== token) {
+          localStorage.setItem('ml_token', user.token)
+        }
+        dispatch({ type: 'SET_USER', payload: { user, token: activeToken } })
+      })
       .catch(() => {
         localStorage.removeItem('ml_token')
         dispatch({ type: 'CLEAR_USER' })
       })
   }, [])
+
 
   const login = useCallback(async (data: LoginData) => {
     const result = await authService.login(data)
@@ -85,7 +92,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'SET_USER', payload: { user: result.user, token: result.token } })
   }, [])
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    try {
+      await authService.logout()
+    } catch {
+      // Ignore network errors on logout
+    }
     localStorage.removeItem('ml_token')
     dispatch({ type: 'CLEAR_USER' })
     window.location.href = '/login'

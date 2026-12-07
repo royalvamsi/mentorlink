@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSocket } from '../context/SocketContext'
 import { notificationService, type NotificationItem } from '../services/notificationService'
-import { Navbar } from '../components/Navbar'
 import {
   Bell,
   CheckCircle2,
@@ -87,8 +86,6 @@ export default function NotificationsPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex items-center justify-between gap-4 mb-6">
           <div>

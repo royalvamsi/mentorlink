@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express'
 import {
   submitReport, getReports, resolveReport,
-  listUsers, updateUserRole, removePost, removeComment,
+  listUsers, updateUserRole, patchUserStatus, removePost, removeComment,
   getAdminStats, AdminError,
 } from '../services/admin.service'
 import type { ReportReason, ReportStatus, ReportTargetType } from '../models/Report'
@@ -55,10 +55,26 @@ export async function patchUserRole(req: Request, res: Response, next: NextFunct
   try {
     const { role } = req.body as { role?: string }
     if (!role) { res.status(400).json({ status: 'error', message: 'role required' }); return }
-    const data = await updateUserRole(req.params['id'] as string, role)
-    res.status(200).json({ status: 'success', data: { id: data.id, name: data.get('name'), role: data.get('role') } })
+    const data = await updateUserRole(req.user!.userId, req.params['id'] as string, role)
+    res.status(200).json({ status: 'success', data: { id: data._id, name: data.name, role: data.role } })
   } catch (err) { handleErr(err, res, next) }
 }
+
+export async function patchUserStatusCtrl(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { isActive } = req.body as { isActive?: boolean }
+    if (typeof isActive !== 'boolean') {
+      res.status(400).json({ status: 'error', message: 'isActive (boolean) required' })
+      return
+    }
+    const data = await patchUserStatus(req.user!.userId, req.params['id'] as string, isActive)
+    res.status(200).json({
+      status: 'success',
+      data: { id: data._id, name: data.name, email: data.email, role: data.role, isActive: data.isActive },
+    })
+  } catch (err) { handleErr(err, res, next) }
+}
+
 
 export async function deletePost(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {

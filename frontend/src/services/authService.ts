@@ -59,10 +59,11 @@ export const authService = {
     return res.data.data
   },
 
-  async getMe(): Promise<User> {
+  async getMe(): Promise<User & { token?: string }> {
     const res = await api.get<MeResponse>('/api/auth/me')
     return res.data.data
   },
+
 
   async forgotPassword(data: ForgotPasswordData): Promise<ForgotPasswordResponse> {
     const res = await api.post<ForgotPasswordResponse>('/api/auth/forgot-password', data)
@@ -72,6 +73,14 @@ export const authService = {
   async resetPassword(data: ResetPasswordData): Promise<ResetPasswordResponse> {
     const res = await api.post<ResetPasswordResponse>('/api/auth/reset-password', data)
     return res.data
+  },
+
+  async logout(): Promise<void> {
+    try {
+      await api.post('/api/auth/logout')
+    } catch {
+      // Best-effort server notification
+    }
   },
 }
 

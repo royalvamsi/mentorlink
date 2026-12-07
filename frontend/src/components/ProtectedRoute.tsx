@@ -1,9 +1,9 @@
-﻿import { Navigate, useLocation } from 'react-router-dom'
+import { Navigate, useLocation, Outlet } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import type { UserRole } from '../types/auth'
 
 interface Props {
-  children: React.ReactNode
+  children?: React.ReactNode
   roles?: UserRole[]
 }
 
@@ -32,5 +32,5 @@ export function ProtectedRoute({ children, roles }: Props) {
     return <Navigate to="/dashboard" replace />
   }
 
-  return <>{children}</>
+  return children ? <>{children}</> : <Outlet />
 }

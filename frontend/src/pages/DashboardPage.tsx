@@ -1,6 +1,6 @@
 import { useAuth } from '../context/AuthContext'
+import { useHasAnyRole } from '../hooks/usePermission'
 import { Link } from 'react-router-dom'
-import { Navbar } from '../components/Navbar'
 import { RecommendedMentors } from '../components/RecommendedMentors'
 import {
   Search,
@@ -49,18 +49,30 @@ const ROLE_CONFIG = {
       { title: 'Alumni Network', desc: 'Engage with fellow alumni and student leaders on campus.', to: '/forum', icon: MessagesSquare, color: 'bg-purple-50 text-purple-600' },
     ],
   },
+  ADMIN: {
+    greeting: 'Welcome back, Administrator',
+    subtitle: 'Oversee campus mentorship, review student reports, manage user roles, and maintain ecosystem health.',
+    badgeColor: 'bg-rose-50 text-rose-700 border-rose-200',
+    cards: [
+      { title: 'User Roles & Access', desc: 'Audit registered students, promote mentors, and manage roles.', to: '/admin', icon: Users, color: 'bg-rose-50 text-rose-600' },
+      { title: 'Content Moderation', desc: 'Inspect reported posts, comments, and safety violations.', to: '/admin', icon: ShieldCheck, color: 'bg-amber-50 text-amber-600' },
+      { title: 'Campus Community', desc: 'Supervise discussion threads, pin updates, and moderate talk.', to: '/forum', icon: MessagesSquare, color: 'bg-purple-50 text-purple-600' },
+      { title: 'Resource Repository', desc: 'Review uploaded files, documents, and campus study materials.', to: '/files', icon: FileText, color: 'bg-blue-50 text-blue-600' },
+    ],
+  },
 }
 
 export default function DashboardPage() {
   const { user } = useAuth()
+  // Used to conditionally show mentor-discovery CTA only to students seeking mentors
+  const isMentee = useHasAnyRole('JUNIOR')
   if (!user) return null
 
-  const config = ROLE_CONFIG[user.role as keyof typeof ROLE_CONFIG] ?? ROLE_CONFIG['SENIOR']
+  const config = ROLE_CONFIG[user.role as keyof typeof ROLE_CONFIG] ?? ROLE_CONFIG['JUNIOR']
+
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
+    <div className="flex flex-col selection:bg-indigo-500 selection:text-white">
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 w-full">
         {/* Hero Greeting Banner */}
         <div className="relative overflow-hidden rounded-3xl bg-white border border-slate-200/80 p-6 sm:p-8 shadow-xs mb-8">
@@ -81,13 +93,16 @@ export default function DashboardPage() {
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
-              <Link
-                to="/mentors"
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition"
-              >
-                <span>Find Mentors</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
+              {/* Show 'Find Mentors' CTA only to students looking for guidance */}
+              {isMentee && (
+                <Link
+                  to="/mentors"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition"
+                >
+                  <span>Find Mentors</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
+              )}
               <Link
                 to="/profile/edit"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"

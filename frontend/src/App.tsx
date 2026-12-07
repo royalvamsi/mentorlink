@@ -24,6 +24,7 @@ import NotificationsPage from './pages/NotificationsPage'
 import AdminPage from './pages/AdminPage'
 import SearchPage from './pages/SearchPage'
 import { ProtectedRoute } from './components/ProtectedRoute'
+import AppLayout from './layouts/AppLayout'
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth()
@@ -50,26 +51,29 @@ export default function App() {
         <Route path="/forgot-password" element={<PublicOnlyRoute><ForgotPasswordPage /></PublicOnlyRoute>} />
         <Route path="/reset-password" element={<PublicOnlyRoute><ResetPasswordPage /></PublicOnlyRoute>} />
 
-
-        {/* Protected routes */}
-        <Route path="/dashboard" element={<ProtectedRoute><DashboardPage /></ProtectedRoute>} />
-        <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
-        <Route path="/profile/edit" element={<ProtectedRoute><EditProfilePage /></ProtectedRoute>} />
-        <Route path="/mentors" element={<ProtectedRoute><MentorDiscoveryPage /></ProtectedRoute>} />
-        <Route path="/mentors/:id" element={<ProtectedRoute><MentorProfilePage /></ProtectedRoute>} />
-        <Route path="/mentorships" element={<ProtectedRoute><MentorshipDashboardPage /></ProtectedRoute>} />
-        <Route path="/mentorships/request/:mentorId" element={<ProtectedRoute><SendRequestPage /></ProtectedRoute>} />
-        <Route path="/chat" element={<ProtectedRoute><ChatPage /></ProtectedRoute>} />
-        <Route path="/scheduling" element={<ProtectedRoute><SchedulingPage /></ProtectedRoute>} />
-        <Route path="/book/:mentorId" element={<ProtectedRoute><BookSessionPage /></ProtectedRoute>} />
-        <Route path="/feedback" element={<ProtectedRoute><FeedbackPage /></ProtectedRoute>} />
-        <Route path="/files" element={<ProtectedRoute><FilesPage /></ProtectedRoute>} />
-        <Route path="/forum" element={<ProtectedRoute><ForumPage /></ProtectedRoute>} />
-        <Route path="/forum/:id" element={<ProtectedRoute><PostPage /></ProtectedRoute>} />
-        <Route path="/goals" element={<ProtectedRoute><GoalsPage /></ProtectedRoute>} />
-        <Route path="/notifications" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />
-        <Route path="/admin" element={<ProtectedRoute><AdminPage /></ProtectedRoute>} />
-        <Route path="/search" element={<ProtectedRoute><SearchPage /></ProtectedRoute>} />
+        {/* Protected routes wrapped in persistent AppLayout */}
+        <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
+          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/profile/edit" element={<EditProfilePage />} />
+          <Route path="/mentors" element={<MentorDiscoveryPage />} />
+          <Route path="/mentors/:id" element={<MentorProfilePage />} />
+          <Route path="/mentorships" element={<MentorshipDashboardPage />} />
+          {/* Only mentees/mentors (not ADMIN) can initiate a mentorship request */}
+          <Route path="/mentorships/request/:mentorId" element={<ProtectedRoute roles={['JUNIOR', 'SENIOR', 'ALUMNI']}><SendRequestPage /></ProtectedRoute>} />
+          <Route path="/chat" element={<ChatPage />} />
+          <Route path="/scheduling" element={<SchedulingPage />} />
+          {/* Only non-admin users can book a session */}
+          <Route path="/book/:mentorId" element={<ProtectedRoute roles={['JUNIOR', 'SENIOR', 'ALUMNI']}><BookSessionPage /></ProtectedRoute>} />
+          <Route path="/feedback" element={<FeedbackPage />} />
+          <Route path="/files" element={<FilesPage />} />
+          <Route path="/forum" element={<ForumPage />} />
+          <Route path="/forum/:id" element={<PostPage />} />
+          <Route path="/goals" element={<GoalsPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/admin" element={<ProtectedRoute roles={['ADMIN']}><AdminPage /></ProtectedRoute>} />
+          <Route path="/search" element={<SearchPage />} />
+        </Route>
 
         {/* Default fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -19,8 +19,10 @@ const availabilitySchema = new Schema<IAvailability>(
   { timestamps: true }
 )
 
-// Compound index for mentor + time range queries
+// Compound indexes for mentor + time range and booking status queries
 availabilitySchema.index({ mentorId: 1, startTime: 1 })
+availabilitySchema.index({ mentorId: 1, isBooked: 1, startTime: 1 })
+availabilitySchema.index({ isBooked: 1, startTime: 1 })
 
 const Availability = model<IAvailability>('Availability', availabilitySchema)
 export default Availability

@@ -1,8 +1,10 @@
 import { Request, Response, NextFunction } from 'express'
 import {
   getPosts, getPostById, createPost, updatePost, deletePost, toggleUpvotePost,
+  togglePinPost, toggleLockPost,
   getComments, addComment, deleteComment, ForumError,
 } from '../services/forum.service'
+
 
 function handleErr(err: unknown, res: Response, next: NextFunction) {
   if (err instanceof ForumError) { res.status(err.statusCode).json({ status: 'error', message: err.message }); return }
@@ -36,7 +38,12 @@ export async function postCreate(req: Request, res: Response, next: NextFunction
 
 export async function postUpdate(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await updatePost(req.params['id'] as string, req.user!.userId, req.body as { title?: string; body?: string; category?: string; tags?: string[] })
+    const data = await updatePost(
+      req.params['id'] as string,
+      req.user!.userId,
+      req.user!.role,
+      req.body as { title?: string; body?: string; category?: string; tags?: string[] }
+    )
     res.status(200).json({ status: 'success', data })
   } catch (err) { handleErr(err, res, next) }
 }
@@ -54,6 +61,21 @@ export async function upvotePost(req: Request, res: Response, next: NextFunction
     res.status(200).json({ status: 'success', data })
   } catch (err) { handleErr(err, res, next) }
 }
+
+export async function pinPost(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await togglePinPost(req.params['id'] as string)
+    res.status(200).json({ status: 'success', data })
+  } catch (err) { handleErr(err, res, next) }
+}
+
+export async function lockPost(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await toggleLockPost(req.params['id'] as string)
+    res.status(200).json({ status: 'success', data })
+  } catch (err) { handleErr(err, res, next) }
+}
+
 
 // Comments
 export async function listComments(req: Request, res: Response, next: NextFunction): Promise<void> {

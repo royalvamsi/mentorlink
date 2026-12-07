@@ -1,7 +1,6 @@
 import { useState, useEffect, type FormEvent, type DragEvent } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../services/authService'
-import { Navbar } from '../components/Navbar'
 import axios from 'axios'
 import {
   FolderOpen,
@@ -143,15 +142,27 @@ export default function FilesPage() {
     }
   }
 
-  function handleDownload(id: string) {
-    const token = localStorage.getItem('ml_token')
-    window.open(`${API_BASE}/api/files/download/${id}?token=${token}`, '_blank')
+  async function handleDownload(id: string) {
+    try {
+      const token = localStorage.getItem('ml_token')
+      const res = await axios.post<{ status: string; data: { ticket: string } }>(
+        `${API_BASE}/api/files/${id}/ticket`,
+        {},
+        { headers: { Authorization: `Bearer ${token}` } }
+      )
+      const ticket = res.data?.data?.ticket
+      if (ticket) {
+        window.open(`${API_BASE}/api/files/download/${id}?ticket=${ticket}`, '_blank')
+      }
+    } catch (err) {
+      if (axios.isAxiosError(err)) {
+        setError(err.response?.data?.message ?? 'Failed to initiate secure download')
+      }
+    }
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
           <div>

@@ -37,6 +37,8 @@ const postSchema = new Schema<IPost>(
 
 postSchema.index({ title: 'text', body: 'text', tags: 'text' })
 postSchema.index({ createdAt: -1 })
+postSchema.index({ category: 1, createdAt: -1 })
+postSchema.index({ pinned: -1, createdAt: -1 })
 
 export const Post = model<IPost>('Post', postSchema)
 
@@ -62,5 +64,7 @@ const commentSchema = new Schema<IComment>(
   },
   { timestamps: true }
 )
+
+commentSchema.index({ postId: 1, createdAt: 1 })
 
 export const Comment = model<IComment>('Comment', commentSchema)

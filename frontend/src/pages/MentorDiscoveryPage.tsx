@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { mentorService, type MentorProfile } from '../services/mentorService'
 import { MentorCard } from '../components/MentorCard'
-import { Navbar } from '../components/Navbar'
 import { Search, RotateCcw, Compass, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react'
 
 const POPULAR_SKILLS = ['React', 'Python', 'Machine Learning', 'System Design', 'Data Science', 'Product Management', 'DevOps']
@@ -70,8 +69,6 @@ export default function MentorDiscoveryPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       {/* Header & Filter Controls */}
       <section className="bg-white border-b border-slate-200/80 px-4 sm:px-6 py-8">
         <div className="max-w-6xl mx-auto">
