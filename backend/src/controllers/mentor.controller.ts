@@ -14,6 +14,7 @@ export async function listMentors(req: Request, res: Response, next: NextFunctio
       role: typeof role === 'string' ? role : undefined,
       page: page ? parseInt(String(page), 10) : undefined,
       limit: limit ? parseInt(String(limit), 10) : undefined,
+      viewerId: req.user?.userId,
     })
     res.status(200).json({ status: 'success', data: result })
   } catch (err) {
@@ -23,7 +24,7 @@ export async function listMentors(req: Request, res: Response, next: NextFunctio
 
 export async function getMentor(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const data = await getMentorById(req.params['id'] as string)
+    const data = await getMentorById(req.params['id'] as string, req.user?.userId)
     res.status(200).json({ status: 'success', data })
   } catch (err) {
     next(err)

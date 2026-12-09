@@ -780,11 +780,12 @@ describe('Phase 2 — Real-Time, Admin Governance, API Reliability & Real Integr
         { expiresIn: '1h' }
       )
 
+      const pdfPayload = '%PDF-1.4\nHello S3 Content'
       const uploadRes = await request(app)
         .post('/api/files/upload')
         .set('Authorization', `Bearer ${token}`)
         .field('category', 'RESOURCE')
-        .attach('file', Buffer.from('Hello S3 Content'), {
+        .attach('file', Buffer.from(pdfPayload), {
           filename: 'study";guide.pdf',
           contentType: 'application/pdf',
         })
@@ -809,7 +810,7 @@ describe('Phase 2 — Real-Time, Admin Governance, API Reliability & Real Integr
       const streamedText = Buffer.isBuffer(downloadRes.body)
         ? downloadRes.body.toString('utf8')
         : String(downloadRes.text ?? '')
-      assert.equal(streamedText, 'Hello S3 Content')
+      assert.equal(streamedText, pdfPayload)
 
       // Rollback cleanup if SharedFile.create fails after S3 upload
       const tempRollbackFile = path.join(os.tmpdir(), `rollback-${Date.now()}.txt`)

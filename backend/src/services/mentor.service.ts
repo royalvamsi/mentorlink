@@ -4,6 +4,7 @@ import Feedback from '../models/Feedback'
 import Availability from '../models/Availability'
 import { Types } from 'mongoose'
 import { AppError } from '../utils/AppError'
+import { getBlockedUserIds, isBlockedBetween } from './block.service'
 
 export interface MentorFilter {
   search?: string
@@ -12,6 +13,7 @@ export interface MentorFilter {
   role?: string
   page?: number
   limit?: number
+  viewerId?: string
 }
 
 export interface MentorListing {
@@ -92,14 +94,20 @@ export async function getMentors(
     allowedRoles = [upper]
   }
 
+  const blockedIds = filter.viewerId ? await getBlockedUserIds(filter.viewerId) : new Set<string>()
+  const excludedObjectIds = Array.from(blockedIds)
+    .filter((id) => Types.ObjectId.isValid(id))
+    .map((id) => new Types.ObjectId(id))
+
   const userQuery: Record<string, unknown> = {
     role: { $in: allowedRoles },
     isActive: { $ne: false },
+    ...(excludedObjectIds.length > 0 ? { _id: { $nin: excludedObjectIds } } : {}),
   }
   if (filter.search && typeof filter.search === 'string' && filter.search.trim()) {
     const safeSearch = escapeRegex(filter.search.trim().slice(0, 100))
     const regex = new RegExp(safeSearch, 'i')
-    userQuery['$or'] = [{ name: regex }, { email: regex }]
+    userQuery['name'] = regex
   }
 
   const eligibleUsers = await User.find(userQuery)
@@ -190,9 +198,12 @@ export async function getMentors(
   return { mentors, total, page, totalPages: Math.max(1, Math.ceil(total / limit)) }
 }
 
-export async function getMentorById(userId: string): Promise<MentorListing> {
+export async function getMentorById(userId: string, viewerId?: string): Promise<MentorListing> {
   if (!Types.ObjectId.isValid(userId)) {
     throw new AppError(400, 'Invalid mentor ID', true, 'INVALID_ID')
+  }
+  if (viewerId && (await isBlockedBetween(viewerId, userId))) {
+    throw new AppError(404, 'Mentor not found', true, 'NOT_FOUND')
   }
   const user = await User.findOne({
     _id: new Types.ObjectId(userId),

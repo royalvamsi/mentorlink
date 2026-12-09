@@ -377,7 +377,7 @@ export default function ChatPage() {
   const activeIsOnline = activeOther ? isUserOnline(activeOther._id) : false
 
   return (
-    <div className="bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white h-[calc(100dvh-4rem)] md:h-[calc(100dvh-6.75rem)] min-h-[400px]">
+    <div className="bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white h-[calc(100dvh-4rem)] md:h-[calc(100dvh-6.75rem)] min-h-0 md:min-h-[400px]">
       {/* Error Banner */}
       {errorBanner && (
         <div role="alert" className="bg-rose-50 border-b border-rose-200 px-4 sm:px-6 py-2 flex items-center justify-between text-xs text-rose-700 shrink-0">

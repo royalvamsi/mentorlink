@@ -305,7 +305,7 @@ export async function createBooking(menteeId: string, availabilityId: string, no
         await Availability.updateOne(
           { _id: slot._id, isBooked: true },
           { $set: { isBooked: false } }
-        ).catch(() => {})
+        ).catch(() => { })
       }
 
       if (err && typeof err === 'object' && 'code' in err && (err as { code?: number }).code === 11000) {
@@ -337,7 +337,7 @@ export async function createBooking(menteeId: string, availabilityId: string, no
           mentorPop.role ?? 'Mentor',
           populated.startTime
         )
-        .catch(() => {})
+        .catch(() => { })
     }
     if (mentorPop?.email && menteePop?.name) {
       emailService
@@ -348,7 +348,7 @@ export async function createBooking(menteeId: string, availabilityId: string, no
           menteePop.role ?? 'Mentee',
           populated.startTime
         )
-        .catch(() => {})
+        .catch(() => { })
     }
   }
 
@@ -364,8 +364,8 @@ export async function getBookings(userId: string, role: 'mentor' | 'mentee' | 'a
   else filter['$or'] = [{ mentorId: new Types.ObjectId(userId) }, { menteeId: new Types.ObjectId(userId) }]
 
   return Booking.find(filter)
-    .populate('mentorId', 'name email role')
-    .populate('menteeId', 'name email role')
+    .populate('mentorId', 'name role')
+    .populate('menteeId', 'name role')
     .sort({ startTime: 1 })
     .lean()
 }
@@ -373,8 +373,8 @@ export async function getBookings(userId: string, role: 'mentor' | 'mentee' | 'a
 export async function getBookingById(id: string, userId: string) {
   assertValidObjectId(id, 'booking ID')
   const booking = await Booking.findById(id)
-    .populate('mentorId', 'name email role')
-    .populate('menteeId', 'name email role')
+    .populate('mentorId', 'name role')
+    .populate('menteeId', 'name role')
     .lean()
   if (!booking) throw new SchedulingError(404, 'Booking not found')
   const mid = (booking.mentorId as { _id: Types.ObjectId })._id.toString()
@@ -487,7 +487,7 @@ export async function updateBookingStatus(
             populated.startTime,
             cancellationReason
           )
-          .catch(() => {})
+          .catch(() => { })
       }
       if (mentor?.email && mentee?.name) {
         emailService
@@ -498,7 +498,7 @@ export async function updateBookingStatus(
             populated.startTime,
             cancellationReason
           )
-          .catch(() => {})
+          .catch(() => { })
       }
     }
   }

@@ -9,10 +9,25 @@ export const AUDIT_ACTIONS = [
   'COMMENT_DELETED',
   'ADMIN_ACCESS_DENIED',
   'MENTORSHIP_ENDED',
+  'USER_BLOCKED',
+  'USER_UNBLOCKED',
+  'ACCOUNT_DELETION_REQUESTED',
+  'OUTBOX_REPLAY',
+  'FILE_QUARANTINED',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
-export type AuditTargetType = 'USER' | 'REPORT' | 'POST' | 'COMMENT' | 'MENTORSHIP' | 'SYSTEM'
+export type AuditTargetType =
+  | 'USER'
+  | 'REPORT'
+  | 'POST'
+  | 'COMMENT'
+  | 'MENTORSHIP'
+  | 'BLOCK'
+  | 'DELETION'
+  | 'FILE'
+  | 'OUTBOX'
+  | 'SYSTEM'
 
 export interface IAuditLog extends Document {
   actorId: Types.ObjectId | null
@@ -33,7 +48,7 @@ const auditLogSchema = new Schema<IAuditLog>(
     action: { type: String, enum: AUDIT_ACTIONS, required: true, index: true },
     targetType: {
       type: String,
-      enum: ['USER', 'REPORT', 'POST', 'COMMENT', 'MENTORSHIP', 'SYSTEM'],
+      enum: ['USER', 'REPORT', 'POST', 'COMMENT', 'MENTORSHIP', 'BLOCK', 'DELETION', 'FILE', 'OUTBOX', 'SYSTEM'],
       required: true,
     },
     targetId: { type: String, required: true, trim: true, maxlength: 128, index: true },

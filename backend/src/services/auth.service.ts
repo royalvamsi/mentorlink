@@ -1,6 +1,8 @@
 import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
+import { Types } from 'mongoose'
 import User from '../models/User'
+import DeletionRequest from '../models/DeletionRequest'
 import { env } from '../config/env'
 import {
   RegisterRequestBody,
@@ -17,6 +19,7 @@ import {
 import { disconnectUserSockets } from '../socket/socketHandler'
 import { evictUserCache } from '../middleware/verifyToken'
 import { emailService } from './email.service'
+import { recordAuditLog } from './audit.service'
 import { AppError } from '../utils/AppError'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -305,4 +308,65 @@ export async function logoutUser(userId: string): Promise<{ message: string }> {
   disconnectUserSockets(userId, 'Logged out successfully')
 
   return { message: 'Logged out successfully' }
+}
+
+// ─── Account Deletion Requests (Privacy Retention Workflow) ──────────────────
+
+export async function requestAccountDeletion(
+  userId: string,
+  userRole: string,
+  reason?: string,
+  correlationId?: string
+) {
+  if (!Types.ObjectId.isValid(userId)) {
+    throw new AppError(400, 'Invalid user ID', true, 'INVALID_ID')
+  }
+  const userOid = new Types.ObjectId(userId)
+  const existing = await DeletionRequest.findOne({ userId: userOid, status: 'PENDING' })
+  if (existing) {
+    throw new AppError(409, 'You already have a pending account deletion request', true, 'DUPLICATE_REQUEST')
+  }
+
+  const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : undefined
+  const created = await DeletionRequest.create({
+    userId: userOid,
+    reason: cleanReason,
+    status: 'PENDING',
+  })
+
+  await recordAuditLog({
+    actorId: userId,
+    actorRole: userRole,
+    action: 'ACCOUNT_DELETION_REQUESTED',
+    targetType: 'DELETION',
+    targetId: created.id,
+    correlationId,
+    metadata: { ...(cleanReason ? { reason: cleanReason } : {}) },
+  }).catch(() => {})
+
+  return created
+}
+
+export async function cancelAccountDeletion(userId: string) {
+  if (!Types.ObjectId.isValid(userId)) {
+    throw new AppError(400, 'Invalid user ID', true, 'INVALID_ID')
+  }
+  const updated = await DeletionRequest.findOneAndUpdate(
+    { userId: new Types.ObjectId(userId), status: 'PENDING' },
+    { $set: { status: 'CANCELLED', processedAt: new Date() } },
+    { returnDocument: 'after' }
+  )
+  if (!updated) {
+    throw new AppError(404, 'No pending deletion request found', true, 'NOT_FOUND')
+  }
+  return updated
+}
+
+export async function getMyDeletionRequest(userId: string) {
+  if (!Types.ObjectId.isValid(userId)) {
+    throw new AppError(400, 'Invalid user ID', true, 'INVALID_ID')
+  }
+  return DeletionRequest.findOne({ userId: new Types.ObjectId(userId) })
+    .sort({ createdAt: -1 })
+    .lean()
 }

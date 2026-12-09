@@ -1,7 +1,9 @@
 import React, { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { ChevronLeft, ShieldCheck, Calendar, Flag } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { ChevronLeft, ShieldCheck, Calendar, Flag, Ban } from 'lucide-react'
 import { ReportModal } from '../ui/ReportModal'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { blockService } from '../../services/blockService'
 
 interface ChatHeaderProps {
   activeOther: {
@@ -18,8 +20,23 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   activeIsOnline,
   onBack,
 }) => {
+  const navigate = useNavigate()
   const [reportOpen, setReportOpen] = useState(false)
+  const [blockOpen, setBlockOpen] = useState(false)
+  const [blocking, setBlocking] = useState(false)
   const isMentorPartner = activeOther.role === 'SENIOR' || activeOther.role === 'ALUMNI'
+
+  async function handleConfirmBlock() {
+    setBlocking(true)
+    try {
+      await blockService.block(activeOther._id)
+      setBlockOpen(false)
+      onBack()
+      navigate('/profile')
+    } finally {
+      setBlocking(false)
+    }
+  }
 
   return (
     <>
@@ -38,9 +55,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               {activeOther.name[0]?.toUpperCase() ?? '?'}
             </div>
             <span
-              className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
-                activeIsOnline ? 'bg-emerald-500' : 'bg-slate-300'
-              }`}
+              className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${activeIsOnline ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
             />
           </div>
           <div className="min-w-0">
@@ -85,6 +101,15 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
           >
             <Flag className="w-3.5 h-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() => setBlockOpen(true)}
+            title={`Block ${activeOther.name}`}
+            aria-label={`Block ${activeOther.name}`}
+            className="p-1.5 sm:px-2.5 sm:py-1.5 rounded-xl border border-slate-200 hover:bg-slate-900 hover:border-slate-900 text-slate-500 hover:text-white text-xs font-semibold transition inline-flex items-center gap-1"
+          >
+            <Ban className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
@@ -94,6 +119,17 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         targetType="USER"
         targetId={activeOther._id}
         targetLabel={activeOther.name}
+      />
+
+      <ConfirmDialog
+        open={blockOpen}
+        title={`Block ${activeOther.name}?`}
+        message="Blocking immediately prevents new direct messages and pending mentorship requests between both accounts."
+        confirmLabel="Block User"
+        variant="danger"
+        loading={blocking}
+        onConfirm={() => void handleConfirmBlock()}
+        onCancel={() => setBlockOpen(false)}
       />
     </>
   )

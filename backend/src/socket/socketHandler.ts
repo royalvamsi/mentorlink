@@ -10,6 +10,8 @@ import { setIo, createNotification } from '../services/notification.service'
 import Conversation from '../models/Conversation'
 import Mentorship from '../models/Mentorship'
 import { validateUserStatus } from '../middleware/verifyToken'
+import { getBlockedUserIds, isBlockedBetween } from '../services/block.service'
+import { recordSocketMetric } from '../utils/telemetry'
 import { logger } from '../utils/logger'
 
 // Map userId -> Set<socketId> (supports multiple active tabs per user)
@@ -62,7 +64,7 @@ async function getAuthorizedPeerIds(userId: string): Promise<string[]> {
   if (!Types.ObjectId.isValid(userId)) return []
   const userObjId = new Types.ObjectId(userId)
 
-  const [convs, mentorships] = await Promise.all([
+  const [convs, mentorships, blockedIds] = await Promise.all([
     Conversation.find({ participants: userObjId }).select('participants').lean(),
     Mentorship.find({
       $or: [{ mentorId: userObjId }, { menteeId: userObjId }],
@@ -70,22 +72,35 @@ async function getAuthorizedPeerIds(userId: string): Promise<string[]> {
     })
       .select('mentorId menteeId')
       .lean(),
+    getBlockedUserIds(userId),
   ])
 
   const peers = new Set<string>()
   for (const conv of convs) {
     for (const participant of conv.participants) {
       const pid = participant.toString()
-      if (pid !== userId) peers.add(pid)
+      if (pid !== userId && !blockedIds.has(pid)) peers.add(pid)
     }
   }
   for (const m of mentorships) {
     const mid = m.mentorId.toString()
     const meid = m.menteeId.toString()
-    if (mid !== userId) peers.add(mid)
-    if (meid !== userId) peers.add(meid)
+    if (mid !== userId && !blockedIds.has(mid)) peers.add(mid)
+    if (meid !== userId && !blockedIds.has(meid)) peers.add(meid)
   }
   return Array.from(peers)
+}
+
+function parseSessionCookie(cookieHeader: string | undefined, cookieName: string): string | undefined {
+  if (!cookieHeader) return undefined
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=')
+    if (k === cookieName) {
+      const val = rest.join('=').trim()
+      return val ? decodeURIComponent(val) : undefined
+    }
+  }
+  return undefined
 }
 
 async function verifyConversationMember(conversationId: unknown, userId: string) {
@@ -133,7 +148,7 @@ export function disconnectUserSockets(userId: string, reason = 'Session revoked'
           globalIo.to(`user:${peerId}`).emit('user_offline', { userId })
         }
       })
-      .catch(() => {})
+      .catch(() => { })
   }
 }
 
@@ -158,8 +173,11 @@ export function initSocket(httpServer: HttpServer) {
   // ─── JWT Authentication Middleware ───────────────────────────────────────
   io.use(async (socket: Socket, next) => {
     const rawAuth = socket.handshake.auth?.['token'] || socket.handshake.headers?.['authorization']
+    const cookieToken = parseSessionCookie(socket.handshake.headers?.['cookie'], 'ml_session')
     const token =
-      typeof rawAuth === 'string' ? rawAuth.replace(/^Bearer\s+/i, '').trim() : undefined
+      typeof rawAuth === 'string' && rawAuth.trim()
+        ? rawAuth.replace(/^Bearer\s+/i, '').trim()
+        : cookieToken
 
     if (!token) {
       return next(new Error('AUTH_REQUIRED: Authentication required'))
@@ -176,7 +194,7 @@ export function initSocket(httpServer: HttpServer) {
         return next(new Error(classifyAuthFailure(validation.error, validation.statusCode)))
       }
 
-      ;(socket as Socket & { user: JwtPayload }).user = {
+      ; (socket as Socket & { user: JwtPayload }).user = {
         ...decoded,
         role: validation.role!,
       }
@@ -198,6 +216,7 @@ export function initSocket(httpServer: HttpServer) {
     const userId = user.userId
 
     // ─── Join Private User Room (for targeted notifications & scoped presence)
+    recordSocketMetric('connect')
     socket.join(`user:${userId}`)
 
     // ─── Scoped Presence Management ─────────────────────────────────────────
@@ -242,6 +261,13 @@ export function initSocket(httpServer: HttpServer) {
           if (!conv) {
             ack?.({ ok: false, code: 'FORBIDDEN', error: 'Access denied to conversation' })
             return
+          }
+          const otherIds = conv.participants.map((p) => p.toString()).filter((pid) => pid !== userId)
+          for (const pid of otherIds) {
+            if (await isBlockedBetween(userId, pid)) {
+              ack?.({ ok: false, code: 'BLOCKED', error: 'Conversation is unavailable due to a user block' })
+              return
+            }
           }
           socket.join(conversationId)
 
@@ -306,6 +332,17 @@ export function initSocket(httpServer: HttpServer) {
           if (!conv || !conversationId) {
             ack?.({ ok: false, code: 'FORBIDDEN', error: 'Access denied to conversation', clientMessageId })
             return
+          }
+          for (const pid of conv.participants.map((p) => p.toString()).filter((id) => id !== userId)) {
+            if (await isBlockedBetween(userId, pid)) {
+              ack?.({
+                ok: false,
+                code: 'BLOCKED',
+                error: 'Messaging is unavailable due to an active user block',
+                clientMessageId,
+              })
+              return
+            }
           }
 
           const { message, duplicate, recipientIds } = await saveMessageIdempotent(
@@ -374,6 +411,9 @@ export function initSocket(httpServer: HttpServer) {
         if (!(await ensureSocketActive(socket, user))) return
         const conv = await verifyConversationMember(conversationId, userId)
         if (!conv) return
+        for (const pid of conv.participants.map((p) => p.toString()).filter((id) => id !== userId)) {
+          if (await isBlockedBetween(userId, pid)) return
+        }
 
         socket.to(conversationId).emit('user_typing', { userId, conversationId })
       } catch {
@@ -387,6 +427,9 @@ export function initSocket(httpServer: HttpServer) {
         if (!(await ensureSocketActive(socket, user))) return
         const conv = await verifyConversationMember(conversationId, userId)
         if (!conv) return
+        for (const pid of conv.participants.map((p) => p.toString()).filter((id) => id !== userId)) {
+          if (await isBlockedBetween(userId, pid)) return
+        }
 
         socket.to(conversationId).emit('user_stop_typing', { userId, conversationId })
       } catch {
@@ -419,6 +462,7 @@ export function initSocket(httpServer: HttpServer) {
 
     // ─── Disconnect ─────────────────────────────────────────────────────────
     socket.on('disconnect', () => {
+      recordSocketMetric('disconnect')
       messageRateLimits.delete(socket.id)
       typingRateLimits.delete(socket.id)
       roomRateLimits.delete(socket.id)
@@ -434,7 +478,7 @@ export function initSocket(httpServer: HttpServer) {
                 io.to(`user:${peerId}`).emit('user_offline', { userId })
               }
             })
-            .catch(() => {})
+            .catch(() => { })
         }
       }
     })

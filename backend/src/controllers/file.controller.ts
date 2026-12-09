@@ -38,6 +38,13 @@ export async function createFileTicket(req: Request, res: Response, next: NextFu
   try {
     const fileId = req.params['id'] as string
     const file = await getFileRecord(fileId)
+    if (file.scanStatus === 'QUARANTINED') {
+      res.status(403).json({
+        status: 'error',
+        message: 'File has been quarantined pending security review',
+      })
+      return
+    }
     const userId = req.user!.userId
 
     const hasAccess = await verifyFileAccess(file, userId, req.user?.role)
@@ -94,6 +101,13 @@ export async function downloadFile(req: Request, res: Response, next: NextFuncti
   try {
     const fileId = req.params['id'] as string
     const file = await getFileRecord(fileId)
+    if (file.scanStatus === 'QUARANTINED') {
+      res.status(403).json({
+        status: 'error',
+        message: 'File has been quarantined pending security review',
+      })
+      return
+    }
 
     const ticket = req.query['ticket'] as string | undefined
     if (ticket) {

@@ -597,11 +597,12 @@ export default function LandingPage() {
           </div>
 
           <div>
-            <h4 className="font-bold text-slate-900 uppercase tracking-wider text-[11px] mb-3">Account & Help</h4>
+            <h4 className="font-bold text-slate-900 uppercase tracking-wider text-[11px] mb-3">Account & Policies</h4>
             <ul className="space-y-2">
               <li><Link to="/login" className="hover:text-indigo-600 transition">Sign In</Link></li>
               <li><Link to="/register" className="hover:text-indigo-600 transition">Create Account</Link></li>
               <li><Link to="/forgot-password" className="hover:text-indigo-600 transition">Reset Password</Link></li>
+              <li><Link to="/legal" className="hover:text-indigo-600 transition">Privacy, Terms & Safety</Link></li>
             </ul>
           </div>
         </div>

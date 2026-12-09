@@ -35,6 +35,7 @@ import { env } from '../../config/env'
 import Booking from '../../models/Booking'
 import Availability from '../../models/Availability'
 import { withOptionalTransaction } from '../../utils/dbTransaction'
+import { verifyMigrationTarget, redactMongoUri } from '../../utils/migrationGuard'
 
 export const ACTIVE_BOOKING_INDEX_NAME = 'availabilityId_active_unique'
 export const ACTIVE_BOOKING_STATUSES = ['PENDING', 'CONFIRMED', 'COMPLETED', 'NO_SHOW'] as const
@@ -172,11 +173,12 @@ export async function runBookingIndexMigration(
 }
 
 async function main() {
-  const apply = process.argv.includes('--apply')
-  console.log(`[Migration 002] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode...`)
-
   await mongoose.connect(env.MONGO_URI, { autoIndex: false })
   try {
+    const { apply, connectedDb } = verifyMigrationTarget(process.argv, 'MONGO_URI')
+    console.log(
+      `[Migration 002] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactMongoUri(env.MONGO_URI)})...`
+    )
     const summary = await runBookingIndexMigration({ apply })
     console.log('[Migration 002] Summary:', JSON.stringify(summary, null, 2))
   } finally {

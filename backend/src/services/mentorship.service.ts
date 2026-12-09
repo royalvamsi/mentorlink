@@ -7,6 +7,7 @@ import {
   processPendingNotificationOutbox,
 } from './notification.service'
 import { getOrCreateConversation } from './chat.service'
+import { isBlockedBetween } from './block.service'
 import { recordAuditLog } from './audit.service'
 import { AppError } from '../utils/AppError'
 import { withOptionalTransaction } from '../utils/dbTransaction'
@@ -32,6 +33,10 @@ export async function sendRequest(menteeId: string, mentorId: string, message?: 
 
   if (menteeId === mentorId) {
     throw new MentorshipServiceError(400, 'You cannot send a mentorship request to yourself')
+  }
+
+  if (await isBlockedBetween(menteeId, mentorId)) {
+    throw new MentorshipServiceError(403, 'Interaction is unavailable because a block is active between these users')
   }
 
   const [mentee, mentor] = await Promise.all([
@@ -155,6 +160,9 @@ export async function acceptRequest(mentorId: string, requestId: string) {
     const menteeDoc = await menteeQuery
     if (!menteeDoc || menteeDoc.isActive === false) {
       throw new MentorshipServiceError(400, 'Cannot accept request from an inactive user')
+    }
+    if (await isBlockedBetween(existingReq.menteeId.toString(), mentorId)) {
+      throw new MentorshipServiceError(403, 'Cannot accept request while a block is active between these users')
     }
 
     const transitionedReq = await MentorshipRequest.findOneAndUpdate(
@@ -357,7 +365,7 @@ export async function endMentorship(
 export async function getIncomingRequests(mentorId: string) {
   assertObjectId(mentorId, 'mentor ID')
   return MentorshipRequest.find({ mentorId: new Types.ObjectId(mentorId), status: 'PENDING' })
-    .populate('menteeId', 'name email role')
+    .populate('menteeId', 'name role')
     .sort({ createdAt: -1 })
     .lean()
 }
@@ -365,7 +373,7 @@ export async function getIncomingRequests(mentorId: string) {
 export async function getSentRequests(menteeId: string) {
   assertObjectId(menteeId, 'mentee ID')
   return MentorshipRequest.find({ menteeId: new Types.ObjectId(menteeId) })
-    .populate('mentorId', 'name email role')
+    .populate('mentorId', 'name role')
     .sort({ createdAt: -1 })
     .lean()
 }
@@ -376,8 +384,8 @@ export async function getActiveMentorships(userId: string) {
     $or: [{ menteeId: new Types.ObjectId(userId) }, { mentorId: new Types.ObjectId(userId) }],
     status: 'ACTIVE',
   })
-    .populate('menteeId', 'name email role')
-    .populate('mentorId', 'name email role')
+    .populate('menteeId', 'name role')
+    .populate('mentorId', 'name role')
     .sort({ startedAt: -1 })
     .lean()
 }

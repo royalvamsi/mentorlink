@@ -15,6 +15,7 @@ import Availability from '../models/Availability'
 import Feedback from '../models/Feedback'
 import { Types } from 'mongoose'
 import { AppError } from '../utils/AppError'
+import { getBlockedUserIds } from './block.service'
 
 export interface MatchFactor {
   name: string
@@ -124,10 +125,17 @@ export async function getMatchedMentors(menteeId: string, limit = 10): Promise<M
   }
 
   const menteeProfile = await Profile.findOne({ userId: new Types.ObjectId(menteeId) }).lean()
+  const blockedIds = await getBlockedUserIds(menteeId)
+  const excludedObjectIds = [
+    new Types.ObjectId(menteeId),
+    ...Array.from(blockedIds)
+      .filter((id) => Types.ObjectId.isValid(id))
+      .map((id) => new Types.ObjectId(id)),
+  ]
 
-  // Strictly SENIOR/ALUMNI active mentors (ADMIN excluded from mentor eligibility)
+  // Strictly SENIOR/ALUMNI active mentors (ADMIN & blocked users excluded)
   const mentorUsers = await User.find({
-    _id: { $ne: new Types.ObjectId(menteeId) },
+    _id: { $nin: excludedObjectIds },
     role: { $in: ['SENIOR', 'ALUMNI'] },
     isActive: { $ne: false },
   })

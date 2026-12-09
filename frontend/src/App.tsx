@@ -8,6 +8,7 @@ import AppLayout from './layouts/AppLayout'
 import type { UserRole } from './types/auth'
 
 const LandingPage = lazy(() => import('./pages/LandingPage'))
+const LegalPage = lazy(() => import('./pages/LegalPage'))
 const LoginPage = lazy(() => import('./pages/LoginPage'))
 const RegisterPage = lazy(() => import('./pages/RegisterPage'))
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'))
@@ -51,8 +52,9 @@ export default function App() {
       <ErrorBoundary>
         <Suspense fallback={<PageSpinner label="Loading view..." />}>
           <Routes>
-            {/* Public Landing Page */}
+            {/* Public Landing & Legal Pages */}
             <Route path="/" element={<LandingPage />} />
+            <Route path="/legal" element={<LegalPage />} />
 
             {/* Public-only routes — redirect to dashboard if already logged in */}
             <Route path="/login" element={<PublicOnlyRoute><LoginPage /></PublicOnlyRoute>} />

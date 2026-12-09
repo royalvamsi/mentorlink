@@ -3,6 +3,7 @@ import Message from '../models/Message'
 import User from '../models/User'
 import { Types, type ClientSession } from 'mongoose'
 import { AppError } from '../utils/AppError'
+import { isBlockedBetween } from './block.service'
 
 export class ChatServiceError extends AppError {
   constructor(statusCode: number, message: string, code?: string) {
@@ -22,6 +23,9 @@ export async function getOrCreateConversation(
   if (!Types.ObjectId.isValid(userId1) || !Types.ObjectId.isValid(userId2)) {
     throw new ChatServiceError(400, 'Invalid user ID')
   }
+  if (await isBlockedBetween(userId1, userId2)) {
+    throw new ChatServiceError(403, 'Messaging is unavailable due to an active user block')
+  }
 
   const targetQuery = User.findById(userId2).select('_id isActive')
   if (options.session) targetQuery.session(options.session)
@@ -39,7 +43,7 @@ export async function getOrCreateConversation(
       { participantKey },
       { participants: { $all: sortedParticipantOids, $size: 2 } },
     ],
-  }).populate('participants', 'name email role')
+  }).populate('participants', 'name role')
   if (options.session) existingQuery.session(options.session)
   const existing = await existingQuery
 
@@ -50,7 +54,7 @@ export async function getOrCreateConversation(
         { _id: existing._id, participantKey: { $exists: false } },
         { $set: { participantKey } },
         options.session ? { session: options.session } : undefined
-      ).catch(() => {})
+      ).catch(() => { })
     }
     return existing
   }
@@ -74,11 +78,11 @@ export async function getOrCreateConversation(
         returnDocument: 'after',
         ...(options.session ? { session: options.session } : {}),
       }
-    ).populate('participants', 'name email role')
+    ).populate('participants', 'name role')
     return upserted
   } catch (err: unknown) {
     if ((err as { code?: number })?.code === 11000) {
-      const winner = Conversation.findOne({ participantKey }).populate('participants', 'name email role')
+      const winner = Conversation.findOne({ participantKey }).populate('participants', 'name role')
       if (options.session) winner.session(options.session)
       return winner
     }
@@ -91,7 +95,7 @@ export async function getMyConversations(userId: string) {
     throw new ChatServiceError(400, 'Invalid user ID')
   }
   return Conversation.find({ participants: new Types.ObjectId(userId) })
-    .populate('participants', 'name email role')
+    .populate('participants', 'name role')
     .sort({ lastMessageAt: -1, updatedAt: -1 })
     .lean()
 }
@@ -123,18 +127,18 @@ export async function getMessages(
     const filter: Record<string, unknown> =
       afterId && Types.ObjectId.isValid(afterId)
         ? {
-            conversationId: new Types.ObjectId(conversationId),
-            $or: [
-              { createdAt: { $gt: afterDate } },
-              { createdAt: afterDate, _id: { $gt: new Types.ObjectId(afterId) } },
-            ],
-          }
+          conversationId: new Types.ObjectId(conversationId),
+          $or: [
+            { createdAt: { $gt: afterDate } },
+            { createdAt: afterDate, _id: { $gt: new Types.ObjectId(afterId) } },
+          ],
+        }
         : {
-            // $gte avoids skipping same-millisecond messages when no afterId tie-breaker is provided;
-            // frontend cleanly deduplicates by _id and clientMessageId.
-            conversationId: new Types.ObjectId(conversationId),
-            createdAt: { $gte: afterDate },
-          }
+          // $gte avoids skipping same-millisecond messages when no afterId tie-breaker is provided;
+          // frontend cleanly deduplicates by _id and clientMessageId.
+          conversationId: new Types.ObjectId(conversationId),
+          createdAt: { $gte: afterDate },
+        }
 
     return Message.find(filter)
       .sort({ createdAt: 1, _id: 1 })
@@ -190,6 +194,12 @@ export async function saveMessageIdempotent(
   const recipientIds = conversation.participants
     .map((p) => p.toString())
     .filter((id) => id !== senderId)
+
+  for (const rid of recipientIds) {
+    if (await isBlockedBetween(senderId, rid)) {
+      throw new ChatServiceError(403, 'Messaging is unavailable due to an active user block')
+    }
+  }
 
   if (normalizedClientId) {
     const existing = await Message.findOne({

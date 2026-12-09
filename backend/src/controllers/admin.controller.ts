@@ -4,7 +4,10 @@ import {
   listUsers, updateUserRole, patchUserStatus, removePost, removeComment,
   getAdminStats, AdminError,
 } from '../services/admin.service'
-import { getAuditLogs } from '../services/audit.service'
+import { getAuditLogs, recordAuditLog } from '../services/audit.service'
+import { getOutboxStatusSummary, replayFailedOutboxEntries } from '../services/notification.service'
+import { getOperationalMetricsSnapshot } from '../utils/telemetry'
+import DeletionRequest from '../models/DeletionRequest'
 import type { ReportReason, ReportStatus, ReportTargetType } from '../models/Report'
 
 function handleErr(err: unknown, res: Response, next: NextFunction): void {
@@ -126,4 +129,59 @@ export async function listAuditLogs(req: Request, res: Response, next: NextFunct
     })
     res.status(200).json({ status: 'success', data })
   } catch (err) { handleErr(err, res, next) }
+}
+
+export async function getSystemMetrics(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const outbox = await getOutboxStatusSummary()
+    res.status(200).json({
+      status: 'success',
+      data: {
+        ...getOperationalMetricsSnapshot(),
+        outbox,
+      },
+    })
+  } catch (err) {
+    handleErr(err, res, next)
+  }
+}
+
+export async function getNotificationOutbox(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const summary = await getOutboxStatusSummary()
+    res.status(200).json({ status: 'success', data: summary })
+  } catch (err) {
+    handleErr(err, res, next)
+  }
+}
+
+export async function replayNotificationOutbox(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const result = await replayFailedOutboxEntries(50)
+    await recordAuditLog({
+      actorId: req.user!.userId,
+      actorRole: req.user!.role,
+      action: 'OUTBOX_REPLAY',
+      targetType: 'OUTBOX',
+      targetId: 'notification_outbox',
+      correlationId: req.id,
+      metadata: result,
+    }).catch(() => {})
+    res.status(200).json({ status: 'success', data: result })
+  } catch (err) {
+    handleErr(err, res, next)
+  }
+}
+
+export async function listDeletionRequests(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const requests = await DeletionRequest.find()
+      .populate('userId', 'name email role isActive')
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean()
+    res.status(200).json({ status: 'success', data: requests })
+  } catch (err) {
+    handleErr(err, res, next)
+  }
 }

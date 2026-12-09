@@ -1,4 +1,4 @@
-﻿export interface ProfileData {
+export interface ProfileData {
   avatarUrl?: string
   department?: string
   year?: string

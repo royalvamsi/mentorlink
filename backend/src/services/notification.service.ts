@@ -3,6 +3,7 @@ import NotificationOutbox from '../models/NotificationOutbox'
 import { Types, type ClientSession } from 'mongoose'
 import { logger } from '../utils/logger'
 import { AppError } from '../utils/AppError'
+import { recordOutboxMetric } from '../utils/telemetry'
 
 // Optional: Server reference for emitting real-time notifications
 let _io: import('socket.io').Server | null = null
@@ -137,8 +138,11 @@ export async function enqueueTransactionalNotification(
   }
 }
 
+let isProcessingOutbox = false
+
 /**
- * Processes pending or failed outbox entries reliably with idempotency protection.
+ * Processes pending or failed outbox entries reliably with idempotency protection
+ * and an overlapping-worker execution lock.
  */
 export async function processPendingNotificationOutbox(limit = 25): Promise<{
   processed: number
@@ -148,56 +152,97 @@ export async function processPendingNotificationOutbox(limit = 25): Promise<{
   if (NotificationOutbox.db.readyState !== 1 && process.env['NODE_ENV'] !== 'production') {
     return { processed: 0, sent: 0, failed: 0 }
   }
-  const now = new Date()
-  const dueEntries = await NotificationOutbox.find({
-    status: { $in: ['PENDING', 'FAILED'] },
-    attempts: { $lt: 5 },
-    nextRetryAt: { $lte: now },
-  })
-    .sort({ createdAt: 1, _id: 1 })
-    .limit(limit)
-
-  let sent = 0
-  let failed = 0
-
-  for (const entry of dueEntries) {
-    try {
-      const { notification, duplicate } = await upsertNotificationDoc(
-        entry.recipientId.toString(),
-        entry.type,
-        entry.title,
-        entry.body,
-        entry.link,
-        entry.meta,
-        entry.dedupeKey
-      )
-      if (!duplicate) {
-        emitSocketNotification(entry.recipientId.toString(), notification)
-      }
-      entry.status = 'SENT'
-      entry.attempts += 1
-      entry.dispatchedAt = new Date()
-      entry.lastError = undefined
-      await entry.save()
-      sent += 1
-    } catch (err) {
-      failed += 1
-      entry.attempts += 1
-      entry.status = 'FAILED'
-      entry.lastError = err instanceof Error ? err.message.slice(0, 480) : 'Outbox dispatch failed'
-      entry.nextRetryAt = new Date(Date.now() + Math.min(60_000, 1000 * Math.pow(2, entry.attempts)))
-      await entry.save().catch(() => {})
-      logger.error('[NotificationOutbox] Failed to deliver outbox notification', {
-        outboxId: entry.id,
-        recipientId: entry.recipientId.toString(),
-        type: entry.type,
-        attempts: entry.attempts,
-        error: entry.lastError,
-      })
-    }
+  if (isProcessingOutbox) {
+    return { processed: 0, sent: 0, failed: 0 }
   }
+  isProcessingOutbox = true
+  try {
+    const now = new Date()
+    const dueEntries = await NotificationOutbox.find({
+      status: { $in: ['PENDING', 'FAILED'] },
+      attempts: { $lt: 5 },
+      nextRetryAt: { $lte: now },
+    })
+      .sort({ createdAt: 1, _id: 1 })
+      .limit(limit)
 
-  return { processed: dueEntries.length, sent, failed }
+    let sent = 0
+    let failed = 0
+
+    for (const entry of dueEntries) {
+      try {
+        const { notification, duplicate } = await upsertNotificationDoc(
+          entry.recipientId.toString(),
+          entry.type,
+          entry.title,
+          entry.body,
+          entry.link,
+          entry.meta,
+          entry.dedupeKey
+        )
+        if (!duplicate) {
+          emitSocketNotification(entry.recipientId.toString(), notification)
+        }
+        entry.status = 'SENT'
+        entry.attempts += 1
+        entry.dispatchedAt = new Date()
+        entry.lastError = undefined
+        await entry.save()
+        sent += 1
+      } catch (err) {
+        failed += 1
+        entry.attempts += 1
+        entry.status = 'FAILED'
+        entry.lastError = err instanceof Error ? err.message.slice(0, 480) : 'Outbox dispatch failed'
+        entry.nextRetryAt = new Date(Date.now() + Math.min(60_000, 1000 * Math.pow(2, entry.attempts)))
+        await entry.save().catch(() => {})
+        logger.error('[NotificationOutbox] Failed to deliver outbox notification', {
+          outboxId: entry.id,
+          recipientId: entry.recipientId.toString(),
+          type: entry.type,
+          attempts: entry.attempts,
+          error: entry.lastError,
+        })
+      }
+    }
+
+    if (sent > 0 || failed > 0) {
+      recordOutboxMetric(sent, failed)
+    }
+    return { processed: dueEntries.length, sent, failed }
+  } finally {
+    isProcessingOutbox = false
+  }
+}
+
+export async function getOutboxStatusSummary(): Promise<{
+  pending: number
+  failed: number
+  deadLettered: number
+  sent: number
+}> {
+  const [pending, failed, deadLettered, sent] = await Promise.all([
+    NotificationOutbox.countDocuments({ status: 'PENDING' }),
+    NotificationOutbox.countDocuments({ status: 'FAILED', attempts: { $lt: 5 } }),
+    NotificationOutbox.countDocuments({ status: 'FAILED', attempts: { $gte: 5 } }),
+    NotificationOutbox.countDocuments({ status: 'SENT' }),
+  ])
+  return { pending, failed, deadLettered, sent }
+}
+
+/**
+ * Controlled operator replay of failed / dead-lettered notification outbox entries.
+ */
+export async function replayFailedOutboxEntries(limit = 25) {
+  const reset = await NotificationOutbox.updateMany(
+    { status: 'FAILED' },
+    { $set: { attempts: 0, nextRetryAt: new Date() } }
+  )
+  const dispatch = await processPendingNotificationOutbox(limit)
+  return {
+    resetCount: reset.modifiedCount,
+    ...dispatch,
+  }
 }
 
 // ─── Create (Direct or Deduplicated) ─────────────────────────────────────────

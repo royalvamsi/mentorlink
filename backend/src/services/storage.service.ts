@@ -13,6 +13,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { UPLOAD_DIR } from '../config/upload'
 import { logger } from '../utils/logger'
 import { AppError } from '../utils/AppError'
+import { recordIntegrationFailure } from '../utils/telemetry'
 
 export interface StorageResult {
   storedName: string
@@ -198,6 +199,7 @@ export class S3StorageProvider implements IFileStorageProvider {
         })
       )
     } catch (err) {
+      recordIntegrationFailure('storage')
       logger.error('[Storage:S3] Upload failed', {
         bucket: this.bucket,
         key: objectKey,

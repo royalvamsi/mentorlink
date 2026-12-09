@@ -2,10 +2,11 @@ import {
   useEffect,
   useReducer,
   useCallback,
+  useRef,
   type ReactNode,
 } from 'react'
 import { authService } from '../services/authService'
-import { AuthContext } from './authContextObject'
+import { AuthContext, type LogoutOptions } from './authContextObject'
 import type { AuthState, LoginData, RegisterData, User } from '../types/auth'
 
 // ─── State & Actions ──────────────────────────────────────────────────────────
@@ -45,6 +46,7 @@ const initialState: AuthState = {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState)
+  const isLoggingOutRef = useRef(false)
 
   // Listen for 401 unauthorized events from API interceptor without full-page reload
   useEffect(() => {
@@ -80,25 +82,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 
   const login = useCallback(async (data: LoginData) => {
+    isLoggingOutRef.current = false
     const result = await authService.login(data)
     localStorage.setItem('ml_token', result.token)
     dispatch({ type: 'SET_USER', payload: { user: result.user, token: result.token } })
   }, [])
 
   const register = useCallback(async (data: RegisterData) => {
+    isLoggingOutRef.current = false
     const result = await authService.register(data)
     localStorage.setItem('ml_token', result.token)
     dispatch({ type: 'SET_USER', payload: { user: result.user, token: result.token } })
   }, [])
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (options?: LogoutOptions | unknown) => {
+    if (isLoggingOutRef.current) return
+    isLoggingOutRef.current = true
+    const skipServerCall =
+      Boolean(options && typeof options === 'object' && 'skipServerCall' in options && (options as LogoutOptions).skipServerCall === true)
     try {
-      await authService.logout()
-    } catch {
-      // Ignore network errors on logout
+      if (!skipServerCall) {
+        try {
+          await authService.logout()
+        } catch {
+          // Ignore network errors on logout
+        }
+      }
+      localStorage.removeItem('ml_token')
+      dispatch({ type: 'CLEAR_USER' })
+    } finally {
+      isLoggingOutRef.current = false
     }
-    localStorage.removeItem('ml_token')
-    dispatch({ type: 'CLEAR_USER' })
   }, [])
 
   return (

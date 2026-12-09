@@ -3,6 +3,7 @@ import nodemailer, { type Transporter } from 'nodemailer'
 import { logger } from '../utils/logger'
 import { isValidSafeHttpUrl } from '../utils/urlValidator'
 import { env } from '../config/env'
+import { recordIntegrationFailure } from '../utils/telemetry'
 
 export function escapeHtml(value: string): string {
   return value
@@ -204,6 +205,7 @@ export class SmtpEmailAdapter implements IEmailAdapter {
       }
     }
 
+    recordIntegrationFailure('email')
     return { success: false, error: lastError }
   }
 }

@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from 'express'
+import { Request, Response, NextFunction, CookieOptions } from 'express'
 import {
   registerUser,
   loginUser,
@@ -6,8 +6,35 @@ import {
   forgotPasswordUser,
   resetPasswordUser,
   logoutUser,
+  requestAccountDeletion,
+  cancelAccountDeletion,
+  getMyDeletionRequest,
   AuthServiceError,
 } from '../services/auth.service'
+import { env } from '../config/env'
+
+const SESSION_COOKIE_NAME = 'ml_session'
+
+function getSessionCookieOptions(): CookieOptions {
+  const isProd = env.NODE_ENV === 'production'
+  const rawSameSite = process.env['COOKIE_SAME_SITE']?.trim().toLowerCase()
+  const sameSite: 'lax' | 'strict' | 'none' =
+    rawSameSite === 'strict' || rawSameSite === 'none' || rawSameSite === 'lax'
+      ? rawSameSite
+      : isProd
+        ? 'none'
+        : 'lax'
+  const cookieDomain = process.env['COOKIE_DOMAIN']?.trim() || undefined
+
+  return {
+    httpOnly: true,
+    secure: isProd || sameSite === 'none',
+    sameSite,
+    path: '/',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    ...(cookieDomain ? { domain: cookieDomain } : {}),
+  }
+}
 import {
   RegisterRequestBody,
   LoginRequestBody,
@@ -43,6 +70,7 @@ export async function register(
 ): Promise<void> {
   try {
     const result = await registerUser(req.body)
+    res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions())
     res.status(201).json({
       status: 'success',
       message: 'Account created successfully',
@@ -67,6 +95,7 @@ export async function login(
 ): Promise<void> {
   try {
     const result = await loginUser(req.body)
+    res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions())
     res.status(200).json({
       status: 'success',
       message: 'Login successful',
@@ -160,10 +189,56 @@ export async function logout(
 ): Promise<void> {
   try {
     const result = await logoutUser(req.user!.userId)
+    res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions())
     res.status(200).json({
       status: 'success',
       message: result.message,
     })
+  } catch (err) {
+    handleError(err, res, next)
+  }
+}
+
+export async function requestDeletion(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const { reason } = req.body as { reason?: string }
+    const data = await requestAccountDeletion(
+      req.user!.userId,
+      req.user!.role,
+      reason,
+      req.id
+    )
+    res.status(201).json({ status: 'success', data })
+  } catch (err) {
+    handleError(err, res, next)
+  }
+}
+
+export async function cancelDeletion(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const data = await cancelAccountDeletion(req.user!.userId)
+    res.status(200).json({ status: 'success', data })
+  } catch (err) {
+    handleError(err, res, next)
+  }
+}
+
+export async function getDeletionStatus(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const data = await getMyDeletionRequest(req.user!.userId)
+    res.status(200).json({ status: 'success', data })
   } catch (err) {
     handleError(err, res, next)
   }

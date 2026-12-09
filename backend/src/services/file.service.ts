@@ -6,6 +6,7 @@ import crypto from 'crypto'
 import type { FileCategory } from '../models/SharedFile'
 import { AppError } from '../utils/AppError'
 import { fileStorage } from './storage.service'
+import { validateFileOnDiskSignature } from '../utils/fileValidator'
 
 export class FileError extends AppError {
   constructor(statusCode: number, message: string) {
@@ -77,6 +78,31 @@ export async function saveFile(
   mentorshipId?: string,
   conversationId?: string
 ) {
+  // Server-side magic-byte / signature check before persisting anywhere
+  if (file.path) {
+    const sigCheck = validateFileOnDiskSignature(file.path, file.mimetype, file.originalname)
+    if (!sigCheck.valid) {
+      throw new FileError(400, sigCheck.reason || 'File signature validation failed')
+    }
+  }
+
+  // Pilot safety: disallow unverified campus-wide public uploads in production
+  // until an external anti-malware scanner (e.g., ClamAV) is verified.
+  const isScopedShare = Boolean(mentorshipId || conversationId)
+  const malwareScannerVerified = process.env['MALWARE_SCANNER_VERIFIED'] === 'true'
+  const allowUnscannedPublic = process.env['ALLOW_UNSCANNED_PUBLIC_UPLOADS'] === 'true'
+  if (
+    process.env['NODE_ENV'] === 'production' &&
+    !isScopedShare &&
+    !malwareScannerVerified &&
+    !allowUnscannedPublic
+  ) {
+    throw new FileError(
+      403,
+      'Public library uploads are disabled in production until malware scanning is verified. Share files directly inside mentorships or conversations.'
+    )
+  }
+
   // If attached to a mentorship, verify uploader is mentor or mentee
   if (mentorshipId) {
     if (!Types.ObjectId.isValid(mentorshipId)) {
@@ -124,10 +150,14 @@ export async function saveFile(
       size: stored.size,
       category,
       description,
+      scanStatus: malwareScannerVerified ? 'CLEAN' : 'PENDING_SCAN',
+      scanDetails: malwareScannerVerified
+        ? 'Verified by configured malware scanner'
+        : 'Signature-checked only (no AV daemon verified)',
     })
   } catch (err) {
     // Roll back persisted blob if DB write fails to avoid orphaned storage objects
-    await fileStorage.delete(stored.storedName).catch(() => {})
+    await fileStorage.delete(stored.storedName).catch(() => { })
     throw err
   }
 }

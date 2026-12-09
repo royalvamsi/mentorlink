@@ -18,6 +18,7 @@ import 'dotenv/config'
 import mongoose from 'mongoose'
 import { env } from '../../config/env'
 import User from '../../models/User'
+import { verifyMigrationTarget, redactMongoUri } from '../../utils/migrationGuard'
 
 export async function runUserBackfillMigration(options: { apply?: boolean } = {}) {
   const apply = Boolean(options.apply)
@@ -110,11 +111,12 @@ export async function runUserBackfillMigration(options: { apply?: boolean } = {}
 }
 
 async function main() {
-  const apply = process.argv.includes('--apply')
-  console.log(`[Migration 001] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode...`)
-
   await mongoose.connect(env.MONGO_URI, { autoIndex: false })
   try {
+    const { apply, connectedDb } = verifyMigrationTarget(process.argv, 'MONGO_URI')
+    console.log(
+      `[Migration 001] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactMongoUri(env.MONGO_URI)})...`
+    )
     const summary = await runUserBackfillMigration({ apply })
     console.log('[Migration 001] Summary:', JSON.stringify(summary, null, 2))
   } finally {

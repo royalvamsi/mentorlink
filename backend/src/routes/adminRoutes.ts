@@ -4,6 +4,7 @@ import { requireAdmin } from '../middleware/requireAdmin'
 import {
   createReport, listReports, patchReport,
   getUsers, patchUserRole, patchUserStatusCtrl, deletePost, deleteComment, adminStats, listAuditLogs,
+  getSystemMetrics, getNotificationOutbox, replayNotificationOutbox, listDeletionRequests,
 } from '../controllers/admin.controller'
 
 const router = Router()
@@ -22,5 +23,9 @@ router.patch('/users/:id/role', requireAdmin, patchUserRole)
 router.patch('/users/:id/status', requireAdmin, patchUserStatusCtrl)
 router.delete('/forum/posts/:id', requireAdmin, deletePost)
 router.delete('/forum/comments/:id', requireAdmin, deleteComment)
+router.get('/metrics', requireAdmin, getSystemMetrics)
+router.get('/notifications/outbox', requireAdmin, getNotificationOutbox)
+router.post('/notifications/replay', requireAdmin, replayNotificationOutbox)
+router.get('/deletion-requests', requireAdmin, listDeletionRequests)
 
 export default router

@@ -34,6 +34,10 @@ import Notification from '../../models/Notification'
 import NotificationOutbox from '../../models/NotificationOutbox'
 import Profile from '../../models/Profile'
 import AuditLog from '../../models/AuditLog'
+import UserBlock from '../../models/UserBlock'
+import DeletionRequest from '../../models/DeletionRequest'
+import SharedFile from '../../models/SharedFile'
+import { verifyMigrationTarget, redactMongoUri } from '../../utils/migrationGuard'
 
 export async function runPhase3IndexesMigration(options: { apply?: boolean } = {}) {
   const apply = Boolean(options.apply)
@@ -119,9 +123,9 @@ export async function runPhase3IndexesMigration(options: { apply?: boolean } = {
   ) {
     throw new Error(
       `Migration 003 aborted due to pre-existing duplicates (zero records modified/deleted): ` +
-        `msg=${dupMessageClientIds.length}, conv=${duplicateConversationPairsCount}, ` +
-        `activeMentorship=${dupActiveMentorships.length}, pendingReq=${dupPendingRequests.length}, ` +
-        `mentorshipReqId=${dupRequestIdsInMentorships.length}`
+      `msg=${dupMessageClientIds.length}, conv=${duplicateConversationPairsCount}, ` +
+      `activeMentorship=${dupActiveMentorships.length}, pendingReq=${dupPendingRequests.length}, ` +
+      `mentorshipReqId=${dupRequestIdsInMentorships.length}`
     )
   }
 
@@ -191,6 +195,17 @@ export async function runPhase3IndexesMigration(options: { apply?: boolean } = {
     Profile.collection.createIndex({ academicInterests: 1 }),
     AuditLog.collection.createIndex({ createdAt: -1 }),
     AuditLog.collection.createIndex({ action: 1, createdAt: -1 }),
+    UserBlock.collection.createIndex({ blockerId: 1, blockedId: 1 }, { unique: true, name: 'blocker_blocked_unique' }),
+    UserBlock.collection.createIndex({ blockedId: 1, blockerId: 1 }),
+    DeletionRequest.collection.createIndex(
+      { userId: 1, status: 1 },
+      {
+        unique: true,
+        name: 'deletion_user_pending_unique',
+        partialFilterExpression: { status: 'PENDING' },
+      }
+    ),
+    SharedFile.collection.createIndex({ scanStatus: 1 }),
   ])
 
   return {
@@ -207,11 +222,12 @@ export async function runPhase3IndexesMigration(options: { apply?: boolean } = {
 }
 
 async function main() {
-  const apply = process.argv.includes('--apply')
-  console.log(`[Migration 003] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode...`)
-
   await mongoose.connect(env.MONGO_URI, { autoIndex: false })
   try {
+    const { apply, connectedDb } = verifyMigrationTarget(process.argv, 'MONGO_URI')
+    console.log(
+      `[Migration 003] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactMongoUri(env.MONGO_URI)})...`
+    )
     const summary = await runPhase3IndexesMigration({ apply })
     console.log('[Migration 003] Summary:', JSON.stringify(summary, null, 2))
   } finally {

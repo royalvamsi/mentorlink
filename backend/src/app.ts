@@ -20,8 +20,10 @@ import notificationRoutes from './routes/notificationRoutes'
 import adminRoutes from './routes/adminRoutes'
 import matchingRoutes from './routes/matchingRoutes'
 import searchRoutes from './routes/searchRoutes'
+import blockRoutes from './routes/blockRoutes'
 import { AppError } from './utils/AppError'
 import { logger } from './utils/logger'
+import { recordHttpMetric } from './utils/telemetry'
 import { requestIdMiddleware } from './middleware/requestId'
 import { docsRouter } from './docs/openapi'
 
@@ -30,8 +32,15 @@ const app: Application = express()
 // ─── Reverse Proxy Trust ──────────────────────────────────────────────────────
 app.set('trust proxy', env.TRUST_PROXY)
 
-// ─── Request Tracing (Correlation ID) ────────────────────────────────────────
+// ─── Request Tracing (Correlation ID & Latency Telemetry) ─────────────────────
 app.use(requestIdMiddleware)
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const start = Date.now()
+  res.on('finish', () => {
+    recordHttpMetric(res.statusCode, Date.now() - start)
+  })
+  next()
+})
 
 // ─── Security Headers (Helmet) ────────────────────────────────────────────────
 app.use(
@@ -53,7 +62,7 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Requested-With'],
   })
 )
 
@@ -106,6 +115,7 @@ app.use('/api/notifications', notificationRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/matching', matchingRoutes)
 app.use('/api/search', searchRoutes)
+app.use('/api/blocks', blockRoutes)
 
 if (env.ENABLE_API_DOCS) {
   app.use('/api/docs', docsRouter)

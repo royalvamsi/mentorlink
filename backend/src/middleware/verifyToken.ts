@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express'
 import jwt from 'jsonwebtoken'
 import { Types } from 'mongoose'
 import { env } from '../config/env'
+import { isOriginAllowed } from '../config/cors'
 import { JwtPayload, UserRole } from '../types/auth.types'
 import User from '../models/User'
 
@@ -129,8 +130,22 @@ export async function validateUserStatus(
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 
+function parseCookieToken(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) return undefined
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=')
+    if (k === name) {
+      const value = rest.join('=').trim()
+      return value ? decodeURIComponent(value) : undefined
+    }
+  }
+  return undefined
+}
+
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
 /**
- * Optional token verification: if Bearer header is present, verifies it;
+ * Optional token verification: if Bearer header or HttpOnly session cookie is present, verifies it;
  * otherwise proceeds to next handler without rejecting.
  */
 export async function optionalVerifyToken(
@@ -139,7 +154,8 @@ export async function optionalVerifyToken(
   next: NextFunction
 ): Promise<void> {
   const authHeader = req.headers.authorization
-  if (authHeader && authHeader.startsWith('Bearer ')) {
+  const cookieToken = parseCookieToken(req.headers.cookie, 'ml_session')
+  if ((authHeader && authHeader.startsWith('Bearer ')) || cookieToken) {
     return verifyToken(req, res, next)
   }
   next()
@@ -150,12 +166,34 @@ export async function verifyToken(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  // Only Authorization: Bearer <token> is accepted (prevents JWT leakage in URL query strings and logs)
+  // Accepts Authorization: Bearer <token> or HttpOnly ml_session cookie (never URL query params)
   const authHeader = req.headers.authorization
   let token: string | undefined
+  let usedCookieAuth = false
 
   if (authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.split(' ')[1]
+  } else {
+    const cookieToken = parseCookieToken(req.headers.cookie, 'ml_session')
+    if (cookieToken) {
+      token = cookieToken
+      usedCookieAuth = true
+    }
+  }
+
+  // CSRF guard for cookie-authenticated mutating requests without Bearer header
+  if (usedCookieAuth && MUTATING_METHODS.has(req.method.toUpperCase())) {
+    const hasCustomHeader = Boolean(req.headers['x-requested-with'])
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+    const originVerified = originHeader ? isOriginAllowed(originHeader) : false
+    if (!hasCustomHeader && !originVerified) {
+      res.status(403).json({
+        status: 'error',
+        code: 'CSRF_VALIDATION_FAILED',
+        message: 'Cross-site request validation failed',
+      })
+      return
+    }
   }
 
   if (!token) {

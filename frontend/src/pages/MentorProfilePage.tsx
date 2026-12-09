@@ -4,6 +4,9 @@ import { mentorService, type MentorProfile } from '../services/mentorService'
 import { feedbackService, type FeedbackItem } from '../services/feedbackService'
 import { useAuth } from '../hooks/useAuth'
 import { getSafeExternalUrl } from '../utils/safeUrl'
+import { blockService } from '../services/blockService'
+import { getApiErrorMessage } from '../utils/errors'
+import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { ReportModal } from '../components/ui/ReportModal'
 import {
   ShieldCheck,
@@ -15,6 +18,7 @@ import {
   ArrowUpRight,
   ExternalLink,
   Flag,
+  Ban,
 } from 'lucide-react'
 
 const ROLE_COLORS: Record<string, string> = {
@@ -31,6 +35,22 @@ export default function MentorProfilePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [reportOpen, setReportOpen] = useState(false)
+  const [blockConfirmOpen, setBlockConfirmOpen] = useState(false)
+  const [blocking, setBlocking] = useState(false)
+
+  async function handleConfirmBlock() {
+    if (!id) return
+    setBlocking(true)
+    try {
+      await blockService.block(id)
+      navigate('/mentors', { replace: true })
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to block user'))
+      setBlockConfirmOpen(false)
+    } finally {
+      setBlocking(false)
+    }
+  }
 
   useEffect(() => {
     if (!id) return
@@ -153,14 +173,24 @@ export default function MentorProfilePage() {
             </div>
 
             {canInteract && id && (
-              <button
-                type="button"
-                onClick={() => setReportOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-500 text-xs font-semibold transition shrink-0"
-              >
-                <Flag className="w-3.5 h-3.5" />
-                <span>Report</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-500 text-xs font-semibold transition"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>Report</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBlockConfirmOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-900 hover:border-slate-900 hover:text-white text-slate-500 text-xs font-semibold transition"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>Block</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -298,13 +328,25 @@ export default function MentorProfilePage() {
       </main>
 
       {id && (
-        <ReportModal
-          open={reportOpen}
-          onClose={() => setReportOpen(false)}
-          targetType="USER"
-          targetId={id}
-          targetLabel={name}
-        />
+        <>
+          <ReportModal
+            open={reportOpen}
+            onClose={() => setReportOpen(false)}
+            targetType="USER"
+            targetId={id}
+            targetLabel={name}
+          />
+          <ConfirmDialog
+            open={blockConfirmOpen}
+            title={`Block ${name}?`}
+            message="Blocking cancels any pending mentorship requests, hides this profile from your mentor recommendations, and prevents new direct messages."
+            confirmLabel="Block User"
+            variant="danger"
+            loading={blocking}
+            onConfirm={() => void handleConfirmBlock()}
+            onCancel={() => setBlockConfirmOpen(false)}
+          />
+        </>
       )}
     </div>
   )

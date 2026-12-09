@@ -13,7 +13,13 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:5000'
 
-const api = axios.create({ baseURL: API_BASE })
+const api = axios.create({
+  baseURL: API_BASE,
+  withCredentials: true,
+  headers: {
+    'X-Requested-With': 'XMLHttpRequest',
+  },
+})
 
 // Attach token to every request if present
 api.interceptors.request.use((config) => {
@@ -81,6 +87,26 @@ export const authService = {
     } catch {
       // Best-effort server notification
     }
+  },
+
+  async getDeletionStatus(): Promise<{ _id: string; status: string; reason?: string; requestedAt: string } | null> {
+    const res = await api.get<{
+      status: string
+      data: { _id: string; status: string; reason?: string; requestedAt: string } | null
+    }>('/api/auth/deletion-request')
+    return res.data.data
+  },
+
+  async requestDeletion(reason?: string): Promise<{ _id: string; status: string; requestedAt: string }> {
+    const res = await api.post<{
+      status: string
+      data: { _id: string; status: string; requestedAt: string }
+    }>('/api/auth/deletion-request', { reason })
+    return res.data.data
+  },
+
+  async cancelDeletion(): Promise<void> {
+    await api.delete('/api/auth/deletion-request')
   },
 }
 

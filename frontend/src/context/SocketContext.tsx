@@ -83,7 +83,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         setConnectionState('auth_failed')
         setAuthError(cleanMsg)
         client.disconnect()
-        logout()
+        logout({ skipServerCall: true })
         return
       }
       setConnectionState((prev) => (prev === 'auth_failed' ? 'auth_failed' : 'reconnecting'))
@@ -93,7 +93,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setConnectionState('auth_failed')
       setAuthError(payload?.message || 'Your session has been revoked. Please sign in again.')
       client.disconnect()
-      logout()
+      logout({ skipServerCall: true })
     }
 
     const onReconnectAttempt = (attempt: number) => {

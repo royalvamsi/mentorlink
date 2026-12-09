@@ -6,6 +6,9 @@ import {
   forgotPassword,
   resetPassword,
   logout,
+  requestDeletion,
+  cancelDeletion,
+  getDeletionStatus,
 } from '../controllers/auth.controller'
 import { verifyToken } from '../middleware/verifyToken'
 
@@ -46,6 +49,10 @@ router.post('/logout', verifyToken, logout)
  * Returns the authenticated user's profile. Requires Bearer token.
  */
 router.get('/me', verifyToken, getMe)
+
+router.get('/deletion-request', verifyToken, getDeletionStatus)
+router.post('/deletion-request', verifyToken, requestDeletion)
+router.delete('/deletion-request', verifyToken, cancelDeletion)
 
 export default router
 
