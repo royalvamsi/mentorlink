@@ -1,0 +1,90 @@
+name: MentorLink CI
+
+on:
+  push:
+    branches: [main, 'phase-2/hardening']
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend Checks & Isolated DB Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install MongoDB 8.0 Community Server (for isolated replica set tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnupg curl
+          curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+          echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list
+          sudo apt-get update
+          sudo apt-get install -y mongodb-org-server
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Run unit, integration, security & migration tests
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-isolated-jwt-secret-key-min-32-chars!!
+          CLIENT_ORIGIN: http://localhost:5173
+          MONGOD_PATH: /usr/bin/mongod
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Production dependency vulnerability check
+        run: npm audit --omit=dev --audit-level=high
+
+  frontend:
+    name: Frontend Checks, Tests & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc -b --noEmit
+
+      - name: Lint (oxlint)
+        run: npm run lint
+
+      - name: Unit & Component Tests (Vitest)
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Production dependency vulnerability check
+        run: npm audit --omit=dev --audit-level=high

@@ -7,9 +7,13 @@
     "dev": "tsx --watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx --test src/tests/**/*.test.ts",
+    "test:unit": "tsx --test src/tests/auth.test.ts src/tests/domain_logic.test.ts src/tests/improvements.test.ts src/tests/matching_and_search.test.ts src/tests/middleware.test.ts src/tests/phase1_regression.test.ts",
+    "test:integration": "tsx --test --test-concurrency=1 src/tests/phase1_db_integration.test.ts src/tests/phase2_integration.test.ts src/tests/phase3_integration.test.ts src/tests/phase5_security_safety.test.ts src/tests/api_integration.test.ts",
+    "test": "npm run test:unit && npm run test:integration",
     "lint": "eslint src",
-    "bootstrap:admin": "tsx src/scripts/bootstrapAdmin.ts"
+    "bootstrap:admin": "tsx src/scripts/bootstrapAdmin.ts",
+    "check:indexes": "tsx src/scripts/checkIndexes.ts",
+    "smoke:providers": "tsx src/scripts/smokeProviders.ts"
   },
   "engines": {
     "node": ">=18"

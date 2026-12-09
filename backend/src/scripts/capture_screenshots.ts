@@ -32,7 +32,7 @@ async function main() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'Demo Administrator', email: demoEmail, password, role: 'SENIOR' }),
     })
-    const regData = (await regRes.json()) as any
+    const regData = (await regRes.json()) as { data: { user: { id: string } } }
     await db.collection('users').updateOne(
       { _id: new mongoose.Types.ObjectId(regData.data.user.id) },
       { $set: { role: 'ADMIN' } }

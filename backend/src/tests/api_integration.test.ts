@@ -2,19 +2,20 @@ import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import request from 'supertest'
 import jwt from 'jsonwebtoken'
-import mongoose from 'mongoose'
 import app from '../app'
 import { env } from '../config/env'
-import { connectDB } from '../config/db'
+import { startIsolatedReplicaSet, type IsolatedReplicaSetHandle } from './helpers/isolatedDb'
 import type { JwtPayload } from '../types/auth.types'
 
 describe('Phase 18 — API Integration & Security Boundary Tests', () => {
+  let dbHandle: IsolatedReplicaSetHandle | null = null
+
   before(async () => {
-    await connectDB()
+    dbHandle = await startIsolatedReplicaSet('mentorlink_api_boundary_test')
   })
 
   after(async () => {
-    await mongoose.disconnect()
+    if (dbHandle) await dbHandle.stop()
   })
   it('GET /api/health — should return 200 with status ok', async () => {
     const res = await request(app).get('/api/health')
@@ -26,7 +27,9 @@ describe('Phase 18 — API Integration & Security Boundary Tests', () => {
   it('GET /api/nonexistent-route — should return 404 Route not found', async () => {
     const res = await request(app).get('/api/nonexistent-route')
     assert.equal(res.status, 404)
-    assert.deepEqual(res.body, { status: 'error', message: 'Route not found' })
+    assert.equal(res.body.status, 'error')
+    assert.equal(res.body.code, 'NOT_FOUND')
+    assert.equal(res.body.message, 'Route not found')
   })
 
   describe('Unauthenticated Request Protection (401)', () => {
