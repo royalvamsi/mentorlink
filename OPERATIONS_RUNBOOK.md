@@ -58,7 +58,7 @@ This runbook covers day-2 operations, health monitoring, failure recovery, and d
 
 | Scenario | Recovery Procedure |
 | --- | --- |
-| **1. MongoDB Atlas accidental data deletion / corruption** | 1. Enable maintenance mode / pause Render web service.<br>2. Restore from latest clean Atlas Snapshot into a **staging restoration cluster** first to inspect data.<br>3. Point `MONGO_URI` to restored cluster or restore collections cleanly.<br>4. Run `npx tsx src/scripts/checkIndexes.ts` and `npm start`. |
+| **1. MongoDB Atlas accidental data deletion / corruption** | 1. Enable maintenance mode / pause Render web service.<br>2. Restore from latest clean Atlas Snapshot into a **staging restoration cluster** first to inspect data.<br>3. Verify `--env-file` target DB matches restored cluster.<br>4. Run `npm run check:indexes -- --env-file=...` (expects 19 models / 79 indexes) and `npm start`. |
 | **2. Failed Schema/Index Migration** | 1. Stop new backend deploys.<br>2. Review the dry-run backup dump created prior to `--apply`.<br>3. Follow exact rollback restrictions in [DATABASE_MIGRATION_GUIDE.md](./DATABASE_MIGRATION_GUIDE.md) — never drop unique booking/conversation indexes while writes are active.<br>4. Restore snapshot if duplicate records caused partial backfill inconsistency. |
 | **3. S3 / R2 Object Deletion** | Restore object version via S3/R2 Bucket Versioning. Re-verify `SharedFile.storageKey` alignment against bucket keys. |
 | **4. Secret / Credential Compromise (`JWT_SECRET`, DB password, S3 key)** | 1. Immediately rotate the compromised credential at the provider.<br>2. Update Render/Railway environment variables.<br>3. Note: Rotating `JWT_SECRET` invalidates **all** active sessions globally, forcing safe re-login.<br>4. Audit `AuditLog` collection for unauthorized administrative actions during the exposure window. |
@@ -71,5 +71,5 @@ Before onboarding real students:
 1. Take an on-demand Atlas backup snapshot.
 2. Restore that snapshot into an isolated staging database/project.
 3. Verify record counts (`users`, `mentorships`, `conversations`, `messages`, `bookings`, `auditlogs`).
-4. Run `npx tsx src/scripts/checkIndexes.ts` against the restored staging DB.
+4. Run `npm run check:indexes -- --env-file=.env.staging` against the restored staging DB (verifies 19 models / 79 indexes).
 5. Verify a test login + message history read against the restored staging API.

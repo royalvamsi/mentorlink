@@ -25,17 +25,17 @@
  *    3. Replace with a non-unique `{ availabilityId: 1 }` index temporarily while deploying
  *       application-level rollback fixes.
  *
- * Usage:
- *   npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts          # dry-run
- *   npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --apply  # apply
+ * Usage (from `backend/`):
+ *   npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --env-file=.env.staging
+ *   npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --env-file=.env.staging --apply --confirm-db=mentorlink_staging
  */
-import 'dotenv/config'
-import mongoose from 'mongoose'
-import { env } from '../../config/env'
+import mongoose, { type Types } from 'mongoose'
 import Booking from '../../models/Booking'
 import Availability from '../../models/Availability'
 import { withOptionalTransaction } from '../../utils/dbTransaction'
-import { verifyMigrationTarget, redactMongoUri } from '../../utils/migrationGuard'
+import { loadScriptDatabaseEnv } from '../../utils/scriptEnv'
+import { isMongoNamespaceNotFoundError, type ExistingMongoIndex } from '../../utils/indexHelpers'
+import { verifyMigrationTarget } from '../../utils/migrationGuard'
 
 export const ACTIVE_BOOKING_INDEX_NAME = 'availabilityId_active_unique'
 export const ACTIVE_BOOKING_STATUSES = ['PENDING', 'CONFIRMED', 'COMPLETED', 'NO_SHOW'] as const
@@ -46,8 +46,18 @@ export async function runBookingIndexMigration(
   const apply = Boolean(options.apply)
   const orphanGraceMs = options.orphanGraceMs ?? 5000
   const collection = Booking.collection
-
-  const existingIndexes = await collection.indexes()
+  let collectionExists = true
+  let existingIndexes: ExistingMongoIndex[]
+  try {
+    existingIndexes = (await collection.indexes()) as ExistingMongoIndex[]
+  } catch (err) {
+    if (isMongoNamespaceNotFoundError(err)) {
+      collectionExists = false
+      existingIndexes = []
+    } else {
+      throw err
+    }
+  }
   const legacyAvailabilityIdx = existingIndexes.find(
     (idx) =>
       idx.key &&
@@ -66,22 +76,31 @@ export async function runBookingIndexMigration(
       Boolean(idx.partialFilterExpression)
   )
 
-  // Detect any pre-existing conflicting non-cancelled duplicates
-  const conflictingDuplicates = await Booking.aggregate([
-    { $match: { status: { $in: [...ACTIVE_BOOKING_STATUSES] } } },
-    { $group: { _id: '$availabilityId', count: { $sum: 1 } } },
-    { $match: { count: { $gt: 1 } } },
-  ])
+  // Detect any pre-existing conflicting non-cancelled duplicates (safe if collection missing)
+  let conflictingDuplicates: Array<{ _id: unknown; count: number }> = []
+  let activeBookingSlotIds: Types.ObjectId[] = []
+  if (collectionExists) {
+    conflictingDuplicates = await Booking.aggregate([
+      { $match: { status: { $in: [...ACTIVE_BOOKING_STATUSES] } } },
+      { $group: { _id: '$availabilityId', count: { $sum: 1 } } },
+      { $match: { count: { $gt: 1 } } },
+    ])
+    activeBookingSlotIds = (await Booking.distinct('availabilityId', {
+      status: { $in: [...ACTIVE_BOOKING_STATUSES] },
+    })) as Types.ObjectId[]
+  }
 
   const cutoffDate = new Date(Date.now() - orphanGraceMs)
-  const activeBookingSlotIds = await Booking.distinct('availabilityId', {
-    status: { $in: [...ACTIVE_BOOKING_STATUSES] },
-  })
-  const orphanedBookedSlotsCount = await Availability.countDocuments({
-    isBooked: true,
-    _id: { $nin: activeBookingSlotIds },
-    updatedAt: { $lte: cutoffDate },
-  })
+  let orphanedBookedSlotsCount = 0
+  try {
+    orphanedBookedSlotsCount = await Availability.countDocuments({
+      isBooked: true,
+      _id: { $nin: activeBookingSlotIds },
+      updatedAt: { $lte: cutoffDate },
+    })
+  } catch (err) {
+    if (!isMongoNamespaceNotFoundError(err)) throw err
+  }
 
   if (!apply) {
     return {
@@ -173,11 +192,19 @@ export async function runBookingIndexMigration(
 }
 
 async function main() {
-  await mongoose.connect(env.MONGO_URI, { autoIndex: false })
+  const { mongoUri, redactedUri, uriDatabaseName, envFileUsed } = loadScriptDatabaseEnv({
+    args: process.argv.slice(2),
+  })
+  await mongoose.connect(mongoUri, { autoIndex: false, autoCreate: false })
   try {
     const { apply, connectedDb } = verifyMigrationTarget(process.argv, 'MONGO_URI')
+    if (connectedDb !== uriDatabaseName) {
+      throw new Error(
+        `Connected database '${connectedDb}' does not match URI target '${uriDatabaseName}'`
+      )
+    }
     console.log(
-      `[Migration 002] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactMongoUri(env.MONGO_URI)})...`
+      `[Migration 002] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactedUri})${envFileUsed ? ` via ${envFileUsed}` : ''}...`
     )
     const summary = await runBookingIndexMigration({ apply })
     console.log('[Migration 002] Summary:', JSON.stringify(summary, null, 2))
@@ -188,7 +215,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error('[Migration 002] Failed:', err)
+    console.error('[Migration 002] Failed:', (err as Error).message)
     process.exit(1)
   })
 }

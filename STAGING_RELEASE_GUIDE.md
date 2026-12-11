@@ -129,43 +129,48 @@ VITE_API_URL=https://staging-api.yourdomain.edu
 
 ## 5. Staging Database Preparation & Execution Order
 
-Run these commands from an operator machine where `backend/.env` temporarily points **strictly** to the empty/staging MongoDB Atlas URI (`mentorlink_staging`), **never** the existing Atlas database:
+Run all staging database scripts from `backend/` using `--env-file=.env.staging`. Never copy staging credentials into `backend/.env` and never pass secrets on CLI command lines (`--password=` is explicitly rejected by `bootstrapAdmin.ts`).
 
-```bash
+### PowerShell (Windows Operator Terminal)
+
+```powershell
 cd backend
 
-# 1. Verify connectivity & schema index baseline before migrations
-npm run smoke:providers -- --confirm-smoke
-npm run check:indexes
+# 1. Read-only dry runs & index audit (autoIndex: false, autoCreate: false — 0 collections/writes)
+npm run check:indexes -- --env-file=.env.staging
+npm run init:indexes -- --env-file=.env.staging
+npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts --env-file=.env.staging
+npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --env-file=.env.staging
+npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts --env-file=.env.staging
 
-# 2. Run ALL THREE migrations in READ-ONLY DRY-RUN mode first (default, zero writes)
-npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts
-npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts
-npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts
+# 2. Take a baseline pre-migration backup (Atlas Snapshot on M10+ or mongodump on M0)
+# mongodump --uri="<MONGO_URI_FROM_ENV_STAGING>" --archive=.\staging-pre-migration.archive --gzip
+# Restore command if rollback is ever needed (verify target DB first):
+# mongorestore --uri="<MONGO_URI_FROM_ENV_STAGING>" --archive=.\staging-pre-migration.archive --gzip --nsInclude="mentorlink_staging.*"
 
-# Review dry-run counts carefully! If zero conflicts/duplicates exist:
-# 3. Take an Atlas backup/snapshot (on M10+) or export pre-migration backup on M0.
+# 3. Initialize all 19 core collections & 79 declared schema indexes additively on fresh staging DB
+npm run init:indexes -- --env-file=.env.staging --apply --confirm-db=mentorlink_staging
 
-# 4. Apply migrations sequentially with explicit database name guard (--confirm-db=mentorlink_staging)
-npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts --apply --confirm-db=mentorlink_staging
-npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --apply --confirm-db=mentorlink_staging
-npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts --apply --confirm-db=mentorlink_staging
+# 4. Apply migrations sequentially with explicit database name confirmation
+npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts --env-file=.env.staging --apply --confirm-db=mentorlink_staging
+npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --env-file=.env.staging --apply --confirm-db=mentorlink_staging
+npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts --env-file=.env.staging --apply --confirm-db=mentorlink_staging
 
-# 5. Re-verify all 18 Mongoose schema indexes + uniqueness & partialFilterExpression rules (must exit 0)
-npm run check:indexes
+# 5. Re-verify all 19 models and 79 declared indexes (must exit 0)
+npm run check:indexes -- --env-file=.env.staging
 
-# 6. Bootstrap the initial Staging ADMIN account securely (password >= 10 chars, non-trivial)
-npm run bootstrap:admin -- --name="Staging Admin" --email="admin-staging@yourdomain.edu" --password="<STRONG_UNIQUE_PASSWORD>"
+# 6. Securely bootstrap the initial Staging ADMIN account (hidden prompt — never pass --password on CLI)
+npm run bootstrap:admin -- --env-file=.env.staging --confirm-db=mentorlink_staging --name="Staging Admin" --email="admin-staging@yourdomain.edu"
 ```
 
-> Clean up / clear the temporary staging `MONGO_URI` from your local shell or `.env` once staging bootstrap completes so local development cannot accidentally point to staging.
+> **Non-interactive / CI stdin option:** You can also pass the password safely via `$env:BOOTSTRAP_ADMIN_PASSWORD` (populated in PowerShell via `[Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR((Read-Host -AsSecureString "Admin Password")))` and cleared right after with `Remove-Item Env:BOOTSTRAP_ADMIN_PASSWORD`) or pipe via `--password-stdin`.
 
 ---
 
 ## 6. Controlled External Integration & Smoke Verification
 
 ### Step A: Automated CLI Smoke Check (`smokeProviders.ts`)
-Confirmed exact command & flag from [smokeProviders.ts](file:///d:/Projects/MentorLink/backend/src/scripts/smokeProviders.ts):
+Run `smokeProviders.ts` from a configured Staging shell (where `NODE_ENV=production` plus SMTP/Resend and R2 storage environment variables are active). Confirmed exact command & flag from [smokeProviders.ts](file:///d:/Projects/MentorLink/backend/src/scripts/smokeProviders.ts):
 ```bash
 cd backend
 npm run smoke:providers -- --confirm-smoke --email-to=<your-operator-email>
@@ -193,7 +198,7 @@ Run using two real test accounts (`staging-junior@...`, `staging-mentor@...`) + 
 
 ### Recommended Rollout Order
 1. Provision MongoDB Atlas (`mentorlink_staging`), Cloudflare R2 staging bucket, Resend domain/API key, and DNS records.
-2. Run Migrations `001`–`003` + `check:indexes` + `bootstrap:admin` against `mentorlink_staging`.
+2. Run `init:indexes --apply --confirm-db=mentorlink_staging` + Migrations `001`–`003` + `check:indexes` (19 models / 79 indexes) + `bootstrap:admin` using `--env-file=.env.staging`.
 3. Deploy **Backend** on Render -> confirm Render build & `/api/health/ready` returns HTTP `200` with `"database": "connected"`.
 4. Deploy **Frontend** on Vercel pointing `VITE_API_URL` to Staging API URL.
 5. Execute `smoke:providers -- --confirm-smoke --email-to=...` and Section 6 verification checks.
@@ -201,7 +206,7 @@ Run using two real test accounts (`staging-junior@...`, `staging-mentor@...`) + 
 ### Rollback Procedures
 - **Backend / Frontend App Rollback:** In Render / Vercel dashboard, click **Rollback / Redeploy** on the previous verified deployment commit. `server.ts` handles `SIGTERM` gracefully (clears outbox timer, drains HTTP/Socket connections up to 10s, closes Mongoose).
 - **Database Migration Rollback:**
-  - Migration `001` & `003` named indexes can be dropped cleanly (`dropIndex`) if needed; `participantKey` backfills are backward-compatible.
+  - `init:indexes` & Migrations `001` / `003` named indexes can be dropped cleanly (`dropIndex`) if needed; `participantKey` backfills are backward-compatible.
   - **Migration `002` Critical Constraint:** Do **not** blindly recreate the legacy unconditional `availabilityId_1` index once `CANCELLED` + rebooked bookings share an `availabilityId` (it fails with `E11000`). Restore from pre-migration backup snapshot if rolling back `002`.
 
 ---
@@ -224,10 +229,10 @@ Run using two real test accounts (`staging-junior@...`, `staging-mentor@...`) + 
 
 ## 10. Staging Acceptance Checklist
 
-- [ ] `git push -u origin phase-2/hardening` completed cleanly (only after your approval) and all 3 CI jobs (`backend`, `frontend`, `browser-e2e`) passed remotely on GitHub Actions.
-- [ ] Staging MongoDB Atlas replica set provisioned and Migrations `001`, `002`, `003` dry-run + `--apply --confirm-db=mentorlink_staging` completed.
-- [ ] `npm run check:indexes` passed (`0` missing keys, `0` mismatched options).
-- [ ] `npm run bootstrap:admin` created the initial Staging `ADMIN` cleanly.
+- [x] `git push -u origin phase-2/hardening` completed cleanly and all 3 CI jobs (`backend`, `frontend`, `browser-e2e`) passed remotely on GitHub Actions (`48840882497`).
+- [ ] Staging MongoDB Atlas replica set provisioned and `init:indexes` + Migrations `001`, `002`, `003` dry-run + `--apply --confirm-db=mentorlink_staging` completed via `--env-file=.env.staging`.
+- [ ] `npm run check:indexes -- --env-file=.env.staging` passed (`0` missing collections, `0` missing keys across 19 models / 79 indexes, `0` mismatched options).
+- [ ] `npm run bootstrap:admin -- --env-file=.env.staging --confirm-db=mentorlink_staging` created the initial Staging `ADMIN` cleanly via hidden password prompt.
 - [ ] Render Staging Backend deployed (`NODE_ENV=production`, `COOKIE_ONLY_AUTH=true`, `MALWARE_SCANNER_VERIFIED=false`) and `GET /api/health/ready` returns `200 OK`.
 - [ ] Vercel Staging Frontend deployed (`VITE_API_URL` configured) on matching apex subdomain (`COOKIE_DOMAIN` active).
 - [ ] `npm run smoke:providers -- --confirm-smoke --email-to=<operator>` succeeded for DB ping + real email delivery.

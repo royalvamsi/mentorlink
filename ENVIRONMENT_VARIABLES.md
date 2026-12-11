@@ -29,7 +29,7 @@ Never commit `.env` files, credentials, API keys, or MongoDB connection strings 
 | `COOKIE_SAME_SITE` | **Yes** | `none` in prod / `lax` in dev | Controls `ml_session` & `ml_csrf` `SameSite` attribute (`lax` with first-party custom subdomains via `COOKIE_DOMAIN`, or `none` over HTTPS cross-site). |
 | `COOKIE_DOMAIN` | Recommended | — | Shared parent cookie domain (e.g. `.college-domain.edu` when hosting `app.` + `api.` subdomains so `HttpOnly` cookies work natively across Safari/Chrome without PSL blocking). |
 | `UV_THREADPOOL_SIZE` | Recommended (`8`) | `4` | Libuv threadpool size used by async native C++ `bcrypt` (`SALT_ROUNDS=12`). Set to `8` on persistent backend hosts to avoid I/O starvation under login bursts. |
-| `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | One-time setup | — | Consumed only when invoking `npm run bootstrap:admin` to seed the first `ADMIN` user. Never stored automatically on HTTP startup. |
+| `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | One-time setup | — | Consumed when invoking `npm run bootstrap:admin -- --env-file=... --confirm-db=<dbName>`. Interactive hidden prompt and `--password-stdin` are also supported (`--password=` CLI args are rejected). Never stored automatically on HTTP startup. |
 
 ## Frontend (`frontend/.env`)
 

@@ -42,16 +42,16 @@ Maintain three completely isolated environments:
 1. Provision a MongoDB Atlas replica set cluster.
 2. Create a least-privilege database user (`readWrite` on the MentorLink database only).
 3. Restrict Network Access to static egress IPs (where supported) or TLS-encrypted connections with strong credentials.
-4. Before starting a new version in staging/production, verify existing data and run migrations in **dry-run first**, then apply with explicit `--confirm-db=<dbName>`. See [DATABASE_MIGRATION_GUIDE.md](./DATABASE_MIGRATION_GUIDE.md).
-5. Run the index verification check after migration:
-   ```bash
+4. Before starting a new version in staging/production, verify existing data and run migrations in **dry-run first** (`--env-file=...`), then initialize schema indexes and apply migrations with explicit `--confirm-db=<dbName>`. See [DATABASE_MIGRATION_GUIDE.md](./DATABASE_MIGRATION_GUIDE.md) and [STAGING_RELEASE_GUIDE.md](./STAGING_RELEASE_GUIDE.md).
+5. Run the index verification check after migration (expects all **19** models and **79** declared indexes):
+   ```powershell
    cd backend
-   npx tsx src/scripts/checkIndexes.ts
+   npm run check:indexes -- --env-file=.env.staging
    ```
-6. Bootstrap the first administrator account securely (no default password exists in code):
-   ```bash
+6. Bootstrap the first administrator account securely (no default password exists in code; prompts interactively without CLI `--password=` args):
+   ```powershell
    cd backend
-   npx tsx src/scripts/bootstrapAdmin.ts
+   npm run bootstrap:admin -- --env-file=.env.staging --confirm-db=mentorlink_staging --name="Platform Admin" --email="admin@yourdomain.edu"
    ```
 
 ---

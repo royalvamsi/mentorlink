@@ -19,13 +19,11 @@
  *  - Rollback: drop newly created named indexes (`dropIndex`) cleanly; backfilled `participantKey` fields
  *    are non-destructive and backward compatible with all application code.
  *
- * Usage:
- *   npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts          # dry-run
- *   npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts --apply  # apply
+ * Usage (from `backend/`):
+ *   npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts --env-file=.env.staging
+ *   npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts --env-file=.env.staging --apply --confirm-db=mentorlink_staging
  */
-import 'dotenv/config'
 import mongoose from 'mongoose'
-import { env } from '../../config/env'
 import Message from '../../models/Message'
 import Conversation, { buildParticipantKey } from '../../models/Conversation'
 import Mentorship from '../../models/Mentorship'
@@ -37,7 +35,8 @@ import AuditLog from '../../models/AuditLog'
 import UserBlock from '../../models/UserBlock'
 import DeletionRequest from '../../models/DeletionRequest'
 import SharedFile from '../../models/SharedFile'
-import { verifyMigrationTarget, redactMongoUri } from '../../utils/migrationGuard'
+import { loadScriptDatabaseEnv } from '../../utils/scriptEnv'
+import { verifyMigrationTarget } from '../../utils/migrationGuard'
 
 export async function runPhase3IndexesMigration(options: { apply?: boolean } = {}) {
   const apply = Boolean(options.apply)
@@ -222,11 +221,19 @@ export async function runPhase3IndexesMigration(options: { apply?: boolean } = {
 }
 
 async function main() {
-  await mongoose.connect(env.MONGO_URI, { autoIndex: false })
+  const { mongoUri, redactedUri, uriDatabaseName, envFileUsed } = loadScriptDatabaseEnv({
+    args: process.argv.slice(2),
+  })
+  await mongoose.connect(mongoUri, { autoIndex: false, autoCreate: false })
   try {
     const { apply, connectedDb } = verifyMigrationTarget(process.argv, 'MONGO_URI')
+    if (connectedDb !== uriDatabaseName) {
+      throw new Error(
+        `Connected database '${connectedDb}' does not match URI target '${uriDatabaseName}'`
+      )
+    }
     console.log(
-      `[Migration 003] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactMongoUri(env.MONGO_URI)})...`
+      `[Migration 003] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactedUri})${envFileUsed ? ` via ${envFileUsed}` : ''}...`
     )
     const summary = await runPhase3IndexesMigration({ apply })
     console.log('[Migration 003] Summary:', JSON.stringify(summary, null, 2))
@@ -237,7 +244,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error('[Migration 003] Failed:', err)
+    console.error('[Migration 003] Failed:', (err as Error).message)
     process.exit(1)
   })
 }

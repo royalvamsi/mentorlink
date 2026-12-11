@@ -10,15 +10,14 @@
  *  - Only backfills `tokenVersion: 0` when `tokenVersion` is missing or `null`.
  *  - NEVER overwrites an existing valid `tokenVersion` value.
  *
- * Usage:
- *   npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts          # dry-run
- *   npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts --apply  # apply
+ * Usage (from `backend/`):
+ *   npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts --env-file=.env.staging
+ *   npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts --env-file=.env.staging --apply --confirm-db=mentorlink_staging
  */
-import 'dotenv/config'
 import mongoose from 'mongoose'
-import { env } from '../../config/env'
 import User from '../../models/User'
-import { verifyMigrationTarget, redactMongoUri } from '../../utils/migrationGuard'
+import { loadScriptDatabaseEnv } from '../../utils/scriptEnv'
+import { verifyMigrationTarget } from '../../utils/migrationGuard'
 
 export async function runUserBackfillMigration(options: { apply?: boolean } = {}) {
   const apply = Boolean(options.apply)
@@ -111,11 +110,19 @@ export async function runUserBackfillMigration(options: { apply?: boolean } = {}
 }
 
 async function main() {
-  await mongoose.connect(env.MONGO_URI, { autoIndex: false })
+  const { mongoUri, redactedUri, uriDatabaseName, envFileUsed } = loadScriptDatabaseEnv({
+    args: process.argv.slice(2),
+  })
+  await mongoose.connect(mongoUri, { autoIndex: false, autoCreate: false })
   try {
     const { apply, connectedDb } = verifyMigrationTarget(process.argv, 'MONGO_URI')
+    if (connectedDb !== uriDatabaseName) {
+      throw new Error(
+        `Connected database '${connectedDb}' does not match URI target '${uriDatabaseName}'`
+      )
+    }
     console.log(
-      `[Migration 001] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactMongoUri(env.MONGO_URI)})...`
+      `[Migration 001] Starting in ${apply ? 'APPLY' : 'DRY-RUN'} mode against DB '${connectedDb}' (${redactedUri})${envFileUsed ? ` via ${envFileUsed}` : ''}...`
     )
     const summary = await runUserBackfillMigration({ apply })
     console.log('[Migration 001] Summary:', JSON.stringify(summary, null, 2))
@@ -126,7 +133,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error('[Migration 001] Failed:', err)
+    console.error('[Migration 001] Failed:', (err as Error).message)
     process.exit(1)
   })
 }

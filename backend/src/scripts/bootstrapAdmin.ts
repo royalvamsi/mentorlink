@@ -7,17 +7,20 @@
  *
  * Security rules:
  *  - Never embeds hardcoded passwords or default credentials.
- *  - Reads inputs from CLI flags (`--email`, `--password`, `--name`) or environment
- *    variables (`BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_NAME`).
+ *  - Reads inputs from `--name` / `--email` (or `BOOTSTRAP_ADMIN_NAME` / `BOOTSTRAP_ADMIN_EMAIL`),
+ *    and reads password securely via interactive hidden prompt, `--password-stdin`, or
+ *    `BOOTSTRAP_ADMIN_PASSWORD` (rejects insecure `--password=` process arguments).
+ *  - Requires explicit `--confirm-db=<dbName>` confirmation and supports `--env-file=<path>`.
  *  - Persists an immutable `ADMIN_BOOTSTRAP` AuditLog entry atomically.
  */
-import 'dotenv/config'
 import { randomUUID } from 'crypto'
+import readline from 'node:readline'
 import mongoose, { Schema, model } from 'mongoose'
-import { env } from '../config/env'
 import User from '../models/User'
 import { withOptionalTransaction } from '../utils/dbTransaction'
 import { recordAuditLog } from '../services/audit.service'
+import { loadScriptDatabaseEnv } from '../utils/scriptEnv'
+import { verifyMigrationTarget } from '../utils/migrationGuard'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const WEAK_PASSWORDS = new Set(['admin123', 'password', 'password123', '12345678', 'mentorlink'])
@@ -123,13 +126,118 @@ function readCliArg(flag: string): string | undefined {
   return hit ? hit.slice(prefix.length) : undefined
 }
 
+async function readPasswordFromStdinPipe(): Promise<string> {
+  return await new Promise((resolve, reject) => {
+    let data = ''
+    process.stdin.setEncoding('utf8')
+    process.stdin.on('data', (chunk) => {
+      data += chunk
+    })
+    process.stdin.on('end', () => {
+      resolve(data.replace(/\r?\n$/, ''))
+    })
+    process.stdin.on('error', reject)
+  })
+}
+
+async function promptHiddenPassword(promptLabel: string): Promise<string> {
+  if (!process.stdin.isTTY) {
+    throw new Error(
+      'Cannot prompt interactively without a TTY. Pass --password-stdin or set BOOTSTRAP_ADMIN_PASSWORD.'
+    )
+  }
+
+  return await new Promise((resolve, reject) => {
+    const stdin = process.stdin
+    const stdout = process.stdout
+    let value = ''
+
+    const cleanup = () => {
+      if (stdin.isTTY) {
+        try {
+          stdin.setRawMode(false)
+        } catch {
+          // ignore
+        }
+      }
+      stdin.pause()
+      stdin.removeListener('data', onData)
+    }
+
+    const onData = (buf: Buffer | string) => {
+      const str = typeof buf === 'string' ? buf : buf.toString('utf8')
+      for (const ch of str) {
+        if (ch === '\r' || ch === '\n') {
+          stdout.write('\n')
+          cleanup()
+          resolve(value)
+          return
+        }
+        if (ch === '\u0003') {
+          stdout.write('\n')
+          cleanup()
+          reject(new Error('Password prompt cancelled by user'))
+          return
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          if (value.length > 0) {
+            value = value.slice(0, -1)
+          }
+          continue
+        }
+        value += ch
+      }
+    }
+
+    stdout.write(promptLabel)
+    stdin.setRawMode(true)
+    stdin.resume()
+    stdin.on('data', onData)
+  })
+}
+
+export async function resolveBootstrapPassword(args: string[]): Promise<string> {
+  if (args.some((a) => a === '--password' || a.startsWith('--password='))) {
+    throw new Error(
+      'Refusing --password CLI argument to prevent shell-history and process-list credential exposure. Use interactive prompt, --password-stdin, or BOOTSTRAP_ADMIN_PASSWORD.'
+    )
+  }
+
+  const fromEnv = process.env['BOOTSTRAP_ADMIN_PASSWORD']
+  if (typeof fromEnv === 'string' && fromEnv.length > 0) {
+    return fromEnv
+  }
+
+  if (args.includes('--password-stdin')) {
+    return await readPasswordFromStdinPipe()
+  }
+
+  // Ensure readline does not leave active handles if stdin was previously used
+  readline.emitKeypressEvents(process.stdin)
+  return await promptHiddenPassword('Administrator password (hidden, >= 10 chars): ')
+}
+
 async function main() {
+  const args = process.argv.slice(2)
+  const { mongoUri, redactedUri, uriDatabaseName, envFileUsed } = loadScriptDatabaseEnv({ args })
   const name = readCliArg('name') ?? process.env['BOOTSTRAP_ADMIN_NAME'] ?? 'Platform Admin'
   const email = readCliArg('email') ?? process.env['BOOTSTRAP_ADMIN_EMAIL'] ?? ''
-  const password = readCliArg('password') ?? process.env['BOOTSTRAP_ADMIN_PASSWORD'] ?? ''
 
-  await mongoose.connect(env.MONGO_URI, { autoIndex: false })
+  await mongoose.connect(mongoUri, { autoIndex: false, autoCreate: false })
   try {
+    const { connectedDb } = verifyMigrationTarget(process.argv, 'MONGO_URI', {
+      requireConfirm: true,
+    })
+    if (connectedDb !== uriDatabaseName) {
+      throw new Error(
+        `Connected database '${connectedDb}' does not match URI target '${uriDatabaseName}'`
+      )
+    }
+
+    console.log(
+      `[Bootstrap] Verified target DB '${connectedDb}' (${redactedUri})${envFileUsed ? ` via ${envFileUsed}` : ''}`
+    )
+    const password = await resolveBootstrapPassword(args)
     const admin = await bootstrapFirstAdmin({ name, email, password })
     console.log(`[Bootstrap] Initial ADMIN created: ${admin.email} (id=${admin.id})`)
   } finally {
