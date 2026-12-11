@@ -1,5 +1,5 @@
 import { Schema, model, Document } from 'mongoose'
-import bcrypt from 'bcryptjs'
+import { hashPassword, comparePassword } from '../utils/passwordHash'
 import { UserRole, USER_ROLES } from '../types/auth.types'
 
 // ─── Document Interface ───────────────────────────────────────────────────────
@@ -94,8 +94,7 @@ userSchema.pre<IUser>('save', async function () {
   // Only hash when the password field is new or modified
   if (!this.isModified('password')) return
 
-  const SALT_ROUNDS = 12
-  this.password = await bcrypt.hash(this.password, SALT_ROUNDS)
+  this.password = await hashPassword(this.password)
 })
 
 // ─── Instance Method: Compare Password ───────────────────────────────────────
@@ -103,7 +102,7 @@ userSchema.pre<IUser>('save', async function () {
 userSchema.methods.comparePassword = function (
   candidate: string
 ): Promise<boolean> {
-  return bcrypt.compare(candidate, this.password)
+  return comparePassword(candidate, this.password)
 }
 
 // ─── Indexes ─────────────────────────────────────────────────────────────────
