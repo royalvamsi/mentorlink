@@ -23,10 +23,12 @@ Never commit `.env` files, credentials, API keys, or MongoDB connection strings 
 | `STORAGE_FORCE_PATH_STYLE` | No | `true` when `STORAGE_ENDPOINT` set | Forces path-style addressing when required (MinIO). |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | **Yes** | — | S3/R2 access key credentials. |
 | `STORAGE_REDIRECT_SIGNED_URLS` | No | `false` | When `false`, downloads stream authenticated through API; when `true`, redirects (`302`) to 180s presigned S3 URLs. |
-| `MALWARE_SCANNER_VERIFIED` | Recommended (`false`) | `false` | When `false` in production, campus-wide public uploads are rejected (`403`) until external AV scanning is verified; mentorship/conversation uploads remain signature-checked. |
-| `ALLOW_UNSCANNED_PUBLIC_UPLOADS` | No | `false` | Emergency override to allow unscanned public uploads (not recommended for production). |
-| `COOKIE_SAME_SITE` | For cross-site cookies | `none` in prod / `lax` in dev | Controls `ml_session` cookie `SameSite` attribute (`none`, `lax`, or `strict`). |
-| `COOKIE_DOMAIN` | Optional | — | Optional shared cookie domain (e.g. `.college-domain.edu` when hosting `app.` + `api.` subdomains). |
+| `MALWARE_SCANNER_VERIFIED` | Recommended (`false`) | `false` | When `false` in production, campus-wide public uploads are rejected (`403`), and **downloads of any `PENDING_SCAN` / unscanned or `QUARANTINED` files are strictly blocked (`403`)** until external AV scanning marks files `CLEAN`. |
+| `ALLOW_UNSCANNED_PUBLIC_UPLOADS` | No | `false` | Emergency override to allow unscanned public upload writes (downloads still enforce `scanStatus === 'CLEAN'`; keep `false` for pilot). |
+| `COOKIE_ONLY_AUTH` | **Yes (`true`)** | `true` in prod / `false` in test | Production enforces `COOKIE_ONLY_AUTH=true` (`HttpOnly` `ml_session` + `ml_csrf` double-submit cookies; raw JWTs omitted from JSON & rejected in `Bearer` headers). |
+| `COOKIE_SAME_SITE` | **Yes** | `none` in prod / `lax` in dev | Controls `ml_session` & `ml_csrf` `SameSite` attribute (`lax` with first-party custom subdomains via `COOKIE_DOMAIN`, or `none` over HTTPS cross-site). |
+| `COOKIE_DOMAIN` | Recommended | — | Shared parent cookie domain (e.g. `.college-domain.edu` when hosting `app.` + `api.` subdomains so `HttpOnly` cookies work natively across Safari/Chrome without PSL blocking). |
+| `UV_THREADPOOL_SIZE` | Recommended (`8`) | `4` | Libuv threadpool size used by async native C++ `bcrypt` (`SALT_ROUNDS=12`). Set to `8` on persistent backend hosts to avoid I/O starvation under login bursts. |
 | `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | One-time setup | — | Consumed only when invoking `npm run bootstrap:admin` to seed the first `ADMIN` user. Never stored automatically on HTTP startup. |
 
 ## Frontend (`frontend/.env`)

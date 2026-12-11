@@ -69,7 +69,7 @@ Maintain three completely isolated environments:
 - Set `TRUST_PROXY=1` on Render/Railway so Express `req.ip`, rate limiters, and secure cookie flags honor `X-Forwarded-For` / `X-Forwarded-Proto`.
 - Set `CLIENT_ORIGIN` to a comma-separated list of exact HTTPS origins (e.g., `https://mentorlink.example.edu`). Do **not** use wildcard `*` with credentials enabled.
 - Ensure TLS termination supports WebSockets (`wss://`). Render and Railway support `wss://` upgrade headers automatically.
-- **Cross-origin cookie note:** If the frontend (`mentorlink.vercel.app`) and backend (`mentorlink-api.onrender.com`) are hosted on different apex domains on the Public Suffix List, third-party cookies may be blocked by browsers even with `COOKIE_SAME_SITE=none`. MentorLink keeps dual-mode auth (`HttpOnly` cookie `ml_session` + `Authorization: Bearer` fallback). **Best practice for production:** Serve frontend on `app.yourdomain.edu` and backend on `api.yourdomain.edu` with `COOKIE_DOMAIN=.yourdomain.edu`.
+- **Same-Site Custom Domain Requirement (`COOKIE_ONLY_AUTH=true`):** Production enforces `HttpOnly` `ml_session` + `ml_csrf` cookies with **zero `localStorage` JWT storage**. Because browsers restrict third-party cookies across Public Suffix List domains (`*.vercel.app` -> `*.onrender.com`), serve the frontend on `app.yourdomain.edu` and backend on `api.yourdomain.edu` with `COOKIE_DOMAIN=.yourdomain.edu` and `COOKIE_SAME_SITE=lax` (for ephemeral staging tests on Render/Vercel PSL domains, verify cookie acceptance cleanly in target browsers).
 
 See [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) for the complete list of required variables.
 
@@ -94,7 +94,7 @@ See [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) for the complete list
 1. Run provider smoke tests (requires explicit opt-in flag when testing real credentials):
    ```bash
    cd backend
-   npm run smoke:providers -- --confirm-external
+   npm run smoke:providers -- --confirm-smoke --email-to=ops@yourdomain.edu
    ```
 2. Verify readiness endpoint:
    ```bash

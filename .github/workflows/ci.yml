@@ -88,3 +88,41 @@ jobs:
 
       - name: Production dependency vulnerability check
         run: npm audit --omit=dev --audit-level=high
+
+  browser-e2e:
+    name: Four-Role Browser E2E (Cookie-Only Auth)
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install MongoDB 8.0 & Chromium for headless browser E2E
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnupg curl chromium-browser || sudo apt-get install -y gnupg curl chromium
+          curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+          echo "deb [ arch=amd64,arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse" | sudo tee /etc/apt/sources.list.d/mongodb-org-8.0.list
+          sudo apt-get update
+          sudo apt-get install -y mongodb-org-server
+
+      - name: Install dependencies & build backend and frontend
+        run: |
+          cd backend && npm ci && npm run build
+          cd ../frontend && npm ci && npm run build
+
+      - name: Execute 4-role browser E2E suite (strict cookie-only mode)
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-browser-e2e-jwt-secret-min-32chars!!
+          COOKIE_ONLY_AUTH: 'true'
+          MONGOD_PATH: /usr/bin/mongod
+        run: cd backend && npm run test:e2e:browser

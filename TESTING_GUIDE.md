@@ -25,7 +25,9 @@ npx tsc --noEmit          # TypeScript check
 npm run lint              # ESLint (0 errors, 0 warnings expected)
 npm run test:unit         # Fast pure unit & regression tests (no DB required)
 npm run test:integration  # Isolated MongoDB Replica Set DB, Socket.IO, SMTP, S3 & Phase 5 security suites
-npm test                  # Runs both test:unit and test:integration deterministically
+npm test                  # Runs both test:unit and test:integration deterministically (128+ backend assertions)
+npm run test:e2e:browser  # Full 4-role headless Chrome E2E under strict COOKIE_ONLY_AUTH=true
+npm run benchmark:load    # Sustained load benchmark (p50/p95/p99, throughput, RSS, CPU, error rates)
 npm run build             # Production TypeScript compile to dist/
 ```
 

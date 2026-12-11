@@ -44,5 +44,9 @@ services:
         value: "false"
       - key: ALLOW_UNSCANNED_PUBLIC_UPLOADS
         value: "false"
+      - key: COOKIE_ONLY_AUTH
+        value: "true"
       - key: COOKIE_SAME_SITE
         value: none
+      - key: UV_THREADPOOL_SIZE
+        value: "8"
