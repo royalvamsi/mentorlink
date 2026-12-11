@@ -1,7 +1,15 @@
 import { useState, useEffect } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
-import { adminService, type Report, type AdminUser, type AdminStats as AdminStatsType, type ReportStatus, type AuditLogEntry } from '../services/adminService'
+import {
+  adminService,
+  type Report,
+  type AdminUser,
+  type AdminStats as AdminStatsType,
+  type ReportStatus,
+  type AuditLogEntry,
+  type DeletionRequestEntry,
+} from '../services/adminService'
 import {
   ShieldAlert,
   CheckCircle2,
@@ -11,6 +19,7 @@ import { AdminStats } from '../components/admin/AdminStats'
 import { AdminReportList } from '../components/admin/AdminReportList'
 import { AdminUserTable } from '../components/admin/AdminUserTable'
 import { AdminAuditLogList } from '../components/admin/AdminAuditLogList'
+import { AdminDeletionRequests } from '../components/admin/AdminDeletionRequests'
 
 // ADMIN is excluded from the self-service role dropdown — ADMIN promotion
 // must only happen via an explicit elevated action to prevent accidental escalation.
@@ -28,7 +37,7 @@ function fmt(d: string) {
   return new Date(d).toLocaleDateString([], { dateStyle: 'medium' })
 }
 
-type Tab = 'overview' | 'reports' | 'users' | 'audit'
+type Tab = 'overview' | 'reports' | 'users' | 'deletions' | 'audit'
 
 export default function AdminPage() {
   const { user } = useAuth()
@@ -48,6 +57,9 @@ export default function AdminPage() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [suspending, setSuspending] = useState<string | null>(null)
+  const [deletionRequests, setDeletionRequests] = useState<DeletionRequestEntry[]>([])
+  const [deletionFilter, setDeletionFilter] = useState('')
+  const [processingDeletionId, setProcessingDeletionId] = useState<string | null>(null)
 
   useEffect(() => {
     if (user?.role !== 'ADMIN') return
@@ -72,8 +84,15 @@ export default function AdminPage() {
         })
         .catch(() => setError('Failed to load audit logs'))
         .finally(() => setLoading(false))
+    } else if (tab === 'deletions') {
+      setLoading(true)
+      adminService
+        .getDeletionRequests(deletionFilter || undefined)
+        .then((d) => setDeletionRequests(d.requests))
+        .catch(() => setError('Failed to load deletion requests'))
+        .finally(() => setLoading(false))
     }
-  }, [user?.role, tab, reportFilter, userSearch, auditPage, auditActionFilter])
+  }, [user?.role, tab, reportFilter, userSearch, auditPage, auditActionFilter, deletionFilter])
 
   async function handleResolve(id: string, status: ReportStatus) {
     setError('')
@@ -126,6 +145,36 @@ export default function AdminPage() {
     }
   }
 
+  async function handleReviewDeletion(requestId: string, action: 'APPROVE_HOLD' | 'REJECT') {
+    setError('')
+    setSuccess('')
+    setProcessingDeletionId(requestId)
+    try {
+      await adminService.reviewDeletionRequest(requestId, action)
+      setDeletionRequests((prev) =>
+        prev.map((r) =>
+          r._id === requestId
+            ? {
+                ...r,
+                status: action === 'APPROVE_HOLD' ? 'APPROVED_FOR_RETENTION_HOLD' : 'REJECTED',
+                processedAt: new Date().toISOString(),
+              }
+            : r
+        )
+      )
+      setSuccess(
+        action === 'APPROVE_HOLD'
+          ? 'Deletion retention hold approved. Account suspended and active sessions revoked cleanly.'
+          : 'Deletion request rejected and audited.'
+      )
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+      setError(msg ?? 'Failed to process deletion request')
+    } finally {
+      setProcessingDeletionId(null)
+    }
+  }
+
   if (user?.role !== 'ADMIN') {
     return <Navigate to="/dashboard" replace />
   }
@@ -157,7 +206,7 @@ export default function AdminPage() {
 
         {/* Tab Controls */}
         <div className="flex gap-2 mb-6 border-b border-slate-200 pb-3 flex-wrap">
-          {(['overview', 'reports', 'users', 'audit'] as Tab[]).map((t) => (
+          {(['overview', 'reports', 'users', 'deletions', 'audit'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -167,7 +216,7 @@ export default function AdminPage() {
                   : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
               }`}
             >
-              {t === 'audit' ? 'Audit Logs' : t}
+              {t === 'audit' ? 'Audit Logs' : t === 'deletions' ? 'Deletion Requests' : t}
             </button>
           ))}
         </div>
@@ -231,6 +280,18 @@ export default function AdminPage() {
             onToggleStatus={handleToggleStatus}
             assignableRoles={ASSIGNABLE_ROLES}
             allRoles={ALL_ROLES}
+            formatDate={fmt}
+          />
+        )}
+        {/* Deletion Requests Tab */}
+        {tab === 'deletions' && (
+          <AdminDeletionRequests
+            requests={deletionRequests}
+            loading={loading}
+            statusFilter={deletionFilter}
+            processingId={processingDeletionId}
+            onFilterChange={setDeletionFilter}
+            onReview={(id, act) => void handleReviewDeletion(id, act)}
             formatDate={fmt}
           />
         )}

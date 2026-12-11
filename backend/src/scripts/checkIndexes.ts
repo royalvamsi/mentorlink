@@ -28,6 +28,7 @@ export interface IndexAuditEntry {
   declaredIndexes: number
   existingIndexes: number
   missingKeys: string[]
+  mismatchedOptions: string[]
 }
 
 export async function auditDatabaseIndexes(): Promise<IndexAuditEntry[]> {
@@ -37,41 +38,65 @@ export async function auditDatabaseIndexes(): Promise<IndexAuditEntry[]> {
 
   for (const modelName of mongoose.modelNames()) {
     const model = mongoose.model(modelName)
-    const declaredSpecs = model.schema.indexes().map(([spec]) => spec as Record<string, unknown>)
+    const declaredPairs = model.schema.indexes() as Array<[Record<string, unknown>, Record<string, unknown>]>
     const colName = model.collection.collectionName
-    let existingIndexes: Array<{ key?: Record<string, unknown>; weights?: Record<string, unknown> }>
+    let existingIndexes: Array<{
+      name?: string
+      key?: Record<string, unknown>
+      weights?: Record<string, unknown>
+      unique?: boolean
+      partialFilterExpression?: Record<string, unknown>
+    }>
     try {
       existingIndexes = await db.collection(colName).indexes()
     } catch {
       existingIndexes = []
     }
-    const existingSet = new Set(existingIndexes.map((idx) => JSON.stringify(idx.key)))
+    const existingByKey = new Map(existingIndexes.map((idx) => [JSON.stringify(idx.key), idx]))
     const textWeightFields = new Set(
       existingIndexes
         .filter((idx) => idx.key?.['_fts'] === 'text' && idx.weights)
         .flatMap((idx) => Object.keys(idx.weights!))
     )
 
-    const missingKeys = declaredSpecs
-      .filter((spec) => {
-        const serialized = JSON.stringify(spec)
-        if (existingSet.has(serialized)) return false
-        const textFields = Object.entries(spec)
-          .filter(([, val]) => val === 'text')
-          .map(([field]) => field)
-        if (textFields.length > 0) {
-          return !textFields.every((f) => textWeightFields.has(f))
+    const missingKeys: string[] = []
+    const mismatchedOptions: string[] = []
+
+    for (const [spec, opts] of declaredPairs) {
+      const serialized = JSON.stringify(spec)
+      const textFields = Object.entries(spec)
+        .filter(([, val]) => val === 'text')
+        .map(([field]) => field)
+      if (textFields.length > 0) {
+        if (!textFields.every((f) => textWeightFields.has(f))) {
+          missingKeys.push(serialized)
         }
-        return true
-      })
-      .map((spec) => JSON.stringify(spec))
+        continue
+      }
+
+      const existing = existingByKey.get(serialized)
+      if (!existing) {
+        missingKeys.push(serialized)
+        continue
+      }
+      if (Boolean(opts?.['unique']) && !existing.unique) {
+        mismatchedOptions.push(`${serialized} expected unique:true`)
+      }
+      if (
+        opts?.['partialFilterExpression'] &&
+        JSON.stringify(existing.partialFilterExpression) !== JSON.stringify(opts['partialFilterExpression'])
+      ) {
+        mismatchedOptions.push(`${serialized} partialFilterExpression mismatch`)
+      }
+    }
 
     results.push({
       model: modelName,
       collection: colName,
-      declaredIndexes: declaredSpecs.length,
+      declaredIndexes: declaredPairs.length,
       existingIndexes: existingIndexes.length,
       missingKeys,
+      mismatchedOptions,
     })
   }
   return results
@@ -83,8 +108,11 @@ async function main() {
     const report = await auditDatabaseIndexes()
     console.table(report)
     const missingTotal = report.reduce((acc, r) => acc + r.missingKeys.length, 0)
-    if (missingTotal > 0) {
-      console.error(`Missing ${missingTotal} declared index(es). Run versioned migrations before launch.`)
+    const mismatchTotal = report.reduce((acc, r) => acc + r.mismatchedOptions.length, 0)
+    if (missingTotal > 0 || mismatchTotal > 0) {
+      console.error(
+        `Index audit found ${missingTotal} missing index(es) and ${mismatchTotal} option mismatch(es). Run versioned migrations before launch.`
+      )
       process.exitCode = 1
     }
   } finally {

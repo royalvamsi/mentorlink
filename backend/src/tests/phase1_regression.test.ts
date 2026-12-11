@@ -469,6 +469,7 @@ describe('Phase 1 Regression Suite — F-001, F-002, F-005, F-015, F-016', () =>
           uploaderId: new Types.ObjectId(userId),
           storedName: 'safe.pdf',
           originalName: 'safe.pdf',
+          scanStatus: 'CLEAN',
         }),
       }))
       mock.method(User, 'findById', () => ({

@@ -1,6 +1,11 @@
 import { Schema, model, Document, Types } from 'mongoose'
 
-export type DeletionRequestStatus = 'PENDING' | 'COMPLETED' | 'CANCELLED'
+export type DeletionRequestStatus =
+  | 'PENDING'
+  | 'APPROVED_FOR_RETENTION_HOLD'
+  | 'REJECTED'
+  | 'COMPLETED'
+  | 'CANCELLED'
 
 export interface IDeletionRequest extends Document {
   userId: Types.ObjectId
@@ -20,7 +25,7 @@ const deletionRequestSchema = new Schema<IDeletionRequest>(
     reason: { type: String, trim: true, maxlength: 500 },
     status: {
       type: String,
-      enum: ['PENDING', 'COMPLETED', 'CANCELLED'],
+      enum: ['PENDING', 'APPROVED_FOR_RETENTION_HOLD', 'REJECTED', 'COMPLETED', 'CANCELLED'],
       default: 'PENDING',
       index: true,
     },

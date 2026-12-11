@@ -41,8 +41,16 @@ export interface AuthResponse {
   status: string
   message?: string
   data: {
-    token: string
+    token?: string
     user: User
+  }
+}
+
+export interface SessionResponse {
+  status: string
+  data: {
+    authenticated: boolean
+    user: User | null
   }
 }
 

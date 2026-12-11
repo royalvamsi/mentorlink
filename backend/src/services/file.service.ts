@@ -200,6 +200,18 @@ export async function getFileRecord(id: string) {
   return file
 }
 
+export function assertFileDownloadAllowed(file: { scanStatus?: string }): void {
+  if (file.scanStatus === 'QUARANTINED') {
+    throw new FileError(403, 'File has been quarantined pending security review')
+  }
+  if (file.scanStatus !== 'CLEAN') {
+    throw new FileError(
+      403,
+      'File cannot be downloaded until security scanning verifies it as clean'
+    )
+  }
+}
+
 export async function verifyFileAccess(
   file: {
     uploaderId: Types.ObjectId

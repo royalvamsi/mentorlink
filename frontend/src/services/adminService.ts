@@ -35,6 +35,17 @@ export interface AdminStats {
   roleBreakdown: { _id: string; count: number }[]
 }
 
+export interface DeletionRequestEntry {
+  _id: string
+  userId: { _id: string; name: string; email: string; role: string; isActive?: boolean } | null
+  reason?: string
+  status: 'PENDING' | 'APPROVED_FOR_RETENTION_HOLD' | 'REJECTED' | 'COMPLETED' | 'CANCELLED'
+  requestedAt: string
+  processedAt?: string
+  processedBy?: { _id: string; name: string; email: string } | null
+  resolutionNote?: string
+}
+
 export interface AuditLogEntry {
   _id: string
   actorId: { _id: string; name: string; email: string; role: string } | null
@@ -87,5 +98,24 @@ export const adminService = {
   },
   async submitReport(targetType: ReportTargetType, targetId: string, reason: ReportReason, description?: string): Promise<void> {
     await api.post('/api/admin/reports', { targetType, targetId, reason, description })
+  },
+  async getDeletionRequests(
+    status?: string,
+    page = 1
+  ): Promise<{ requests: DeletionRequestEntry[]; total: number; page: number; totalPages: number }> {
+    const res = await api.get<{
+      status: string
+      data: { requests: DeletionRequestEntry[]; total: number; page: number; totalPages: number }
+    }>('/api/admin/deletion-requests', {
+      params: { page, ...(status ? { status } : {}) },
+    })
+    return res.data.data
+  },
+  async reviewDeletionRequest(
+    id: string,
+    action: 'APPROVE_HOLD' | 'REJECT',
+    resolutionNote?: string
+  ): Promise<void> {
+    await api.patch(`/api/admin/deletion-requests/${id}`, { action, resolutionNote })
   },
 }

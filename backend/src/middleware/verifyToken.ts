@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express'
+import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import { Types } from 'mongoose'
-import { env } from '../config/env'
+import { env, isCookieOnlyAuth } from '../config/env'
 import { isOriginAllowed } from '../config/cors'
 import { JwtPayload, UserRole } from '../types/auth.types'
 import User from '../models/User'
@@ -130,7 +131,7 @@ export async function validateUserStatus(
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
 
-function parseCookieToken(cookieHeader: string | undefined, name: string): string | undefined {
+export function parseCookieToken(cookieHeader: string | undefined, name: string): string | undefined {
   if (!cookieHeader) return undefined
   for (const part of cookieHeader.split(';')) {
     const [k, ...rest] = part.trim().split('=')
@@ -144,8 +145,42 @@ function parseCookieToken(cookieHeader: string | undefined, name: string): strin
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
+function safeTokenEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a)
+  const bufB = Buffer.from(b)
+  if (bufA.length !== bufB.length) return false
+  return crypto.timingSafeEqual(bufA, bufB)
+}
+
+function validateCsrfRequest(req: Request): boolean {
+  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
+  if (originHeader && !isOriginAllowed(originHeader)) {
+    return false
+  }
+  if (!originHeader && typeof req.headers.referer === 'string') {
+    try {
+      const refOrigin = new URL(req.headers.referer).origin
+      if (!isOriginAllowed(refOrigin)) return false
+    } catch {
+      return false
+    }
+  }
+
+  const csrfCookie = parseCookieToken(req.headers.cookie, 'ml_csrf')
+  const csrfHeaderRaw = req.headers['x-csrf-token']
+  const csrfHeader = typeof csrfHeaderRaw === 'string' ? csrfHeaderRaw.trim() : undefined
+
+  if (csrfCookie) {
+    return Boolean(csrfHeader && safeTokenEquals(csrfCookie, csrfHeader))
+  }
+
+  const hasCustomHeader = Boolean(req.headers['x-requested-with'])
+  const originVerified = originHeader ? isOriginAllowed(originHeader) : false
+  return hasCustomHeader || originVerified
+}
+
 /**
- * Optional token verification: if Bearer header or HttpOnly session cookie is present, verifies it;
+ * Optional token verification: if Bearer header (non-cookie-only) or HttpOnly session cookie is present, verifies it;
  * otherwise proceeds to next handler without rejecting.
  */
 export async function optionalVerifyToken(
@@ -155,7 +190,8 @@ export async function optionalVerifyToken(
 ): Promise<void> {
   const authHeader = req.headers.authorization
   const cookieToken = parseCookieToken(req.headers.cookie, 'ml_session')
-  if ((authHeader && authHeader.startsWith('Bearer ')) || cookieToken) {
+  const allowBearer = !isCookieOnlyAuth()
+  if ((allowBearer && authHeader && authHeader.startsWith('Bearer ')) || cookieToken) {
     return verifyToken(req, res, next)
   }
   next()
@@ -166,27 +202,24 @@ export async function verifyToken(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  // Accepts Authorization: Bearer <token> or HttpOnly ml_session cookie (never URL query params)
+  // In strict cookie-only mode (production default), accept HttpOnly ml_session cookie exclusively.
+  // In non-production dev/test mode when COOKIE_ONLY_AUTH!=true, Bearer fallback remains supported.
+  const cookieOnly = isCookieOnlyAuth()
   const authHeader = req.headers.authorization
   let token: string | undefined
   let usedCookieAuth = false
 
-  if (authHeader && authHeader.startsWith('Bearer ')) {
+  const cookieToken = parseCookieToken(req.headers.cookie, 'ml_session')
+  if (!cookieOnly && authHeader && authHeader.startsWith('Bearer ')) {
     token = authHeader.split(' ')[1]
-  } else {
-    const cookieToken = parseCookieToken(req.headers.cookie, 'ml_session')
-    if (cookieToken) {
-      token = cookieToken
-      usedCookieAuth = true
-    }
+  } else if (cookieToken) {
+    token = cookieToken
+    usedCookieAuth = true
   }
 
-  // CSRF guard for cookie-authenticated mutating requests without Bearer header
+  // CSRF guard for cookie-authenticated mutating requests
   if (usedCookieAuth && MUTATING_METHODS.has(req.method.toUpperCase())) {
-    const hasCustomHeader = Boolean(req.headers['x-requested-with'])
-    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : undefined
-    const originVerified = originHeader ? isOriginAllowed(originHeader) : false
-    if (!hasCustomHeader && !originVerified) {
+    if (!validateCsrfRequest(req)) {
       res.status(403).json({
         status: 'error',
         code: 'CSRF_VALIDATION_FAILED',
@@ -199,7 +232,12 @@ export async function verifyToken(
   if (!token) {
     res
       .status(401)
-      .json({ status: 'error', message: 'Authentication token required' })
+      .json({
+        status: 'error',
+        message: cookieOnly
+          ? 'Cookie session authentication required'
+          : 'Authentication token required',
+      })
     return
   }
 

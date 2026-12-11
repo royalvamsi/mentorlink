@@ -766,6 +766,8 @@ describe('Phase 2 — Real-Time, Admin Governance, API Reliability & Real Integr
       secretAccessKey: 'test-secret-key',
     })
     prevProvider.setProvider(s3Provider)
+    const prevMalwareFlag = process.env['MALWARE_SCANNER_VERIFIED']
+    process.env['MALWARE_SCANNER_VERIFIED'] = 'true'
 
     try {
       const uploader = await User.create({
@@ -837,6 +839,8 @@ describe('Phase 2 — Real-Time, Admin Governance, API Reliability & Real Integr
       await deleteFile(fileId, uploader._id.toString(), 'SENIOR')
       assert.equal(objectStore.size, 0)
     } finally {
+      if (prevMalwareFlag === undefined) delete process.env['MALWARE_SCANNER_VERIFIED']
+      else process.env['MALWARE_SCANNER_VERIFIED'] = prevMalwareFlag
       const { LocalStorageProvider } = await import('../services/storage.service')
       fileStorage.setProvider(new LocalStorageProvider())
       s3Server.closeAllConnections?.()

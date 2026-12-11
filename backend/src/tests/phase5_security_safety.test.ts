@@ -126,6 +126,113 @@ describe('Phase 5 — Security, Privacy, Blocking, File Protection & Operational
     assert.ok(!JSON.stringify(readyRes.body).includes('mongodb://'))
   })
 
+  it('enforces strict COOKIE_ONLY_AUTH=true across REST, double-submit CSRF, Socket.IO & logout', async () => {
+    const prevCookieOnly = process.env['COOKIE_ONLY_AUTH']
+    process.env['COOKIE_ONLY_AUTH'] = 'true'
+    try {
+      const regRes = await request(app).post('/api/auth/register').send({
+        name: 'Strict Cookie User',
+        email: 'strictcookie@edu.org',
+        password: 'StrongPassword123!',
+        role: 'JUNIOR',
+      })
+      assert.equal(regRes.status, 201)
+      assert.equal(regRes.body.data.token, undefined, 'JSON body must omit raw JWT in cookie-only mode')
+      const setCookies = regRes.headers['set-cookie'] as unknown as string[]
+      const sessionPair = setCookies.find((c) => c.startsWith('ml_session='))!.split(';')[0]!
+      const csrfPair = setCookies.find((c) => c.startsWith('ml_csrf='))!.split(';')[0]!
+      const csrfValue = csrfPair.split('=')[1]!
+      const cookieHeader = `${sessionPair}; ${csrfPair}`
+
+      // Session endpoint hydrates unauthenticated visitors cleanly with 200 (zero 401 console error)
+      const anonSession = await request(app).get('/api/auth/session')
+      assert.equal(anonSession.status, 200)
+      assert.equal(anonSession.body.data.authenticated, false)
+
+      // Session endpoint hydrates active cookie cleanly
+      const authSession = await request(app).get('/api/auth/session').set('Cookie', cookieHeader)
+      assert.equal(authSession.status, 200)
+      assert.equal(authSession.body.data.authenticated, true)
+      assert.equal(authSession.body.data.user.email, 'strictcookie@edu.org')
+      assert.equal(authSession.body.data.user.token, undefined)
+
+      // Authorization Bearer alone must be rejected in strict cookie-only mode
+      const sessionJwt = decodeURIComponent(sessionPair.split('=')[1]!)
+      const bearerRejected = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${sessionJwt}`)
+      assert.equal(bearerRejected.status, 401)
+
+      // Mutating cookie request with ml_csrf cookie but missing/mismatched X-CSRF-Token rejected 403
+      const badCsrf = await request(app)
+        .post('/api/auth/deletion-request')
+        .set('Cookie', cookieHeader)
+        .set('X-Requested-With', 'XMLHttpRequest')
+        .set('X-CSRF-Token', 'wrong-csrf-token')
+        .send({ reason: 'test' })
+      assert.equal(badCsrf.status, 403)
+      assert.equal(badCsrf.body.code, 'CSRF_VALIDATION_FAILED')
+
+      // Valid double-submit X-CSRF-Token succeeds
+      const goodCsrf = await request(app)
+        .post('/api/auth/deletion-request')
+        .set('Cookie', cookieHeader)
+        .set('X-CSRF-Token', csrfValue)
+        .send({ reason: 'graduated cleanly' })
+      assert.equal(goodCsrf.status, 201)
+
+      // Socket.IO rejects Bearer-only handshake in COOKIE_ONLY_AUTH=true and accepts HttpOnly cookie handshake
+      await assert.rejects(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            const badSock = ioClient(baseUrl, {
+              auth: { token: sessionJwt },
+              transports: ['websocket'],
+              reconnection: false,
+            })
+            badSock.on('connect', () => {
+              badSock.disconnect()
+              resolve()
+            })
+            badSock.on('connect_error', (err) => {
+              badSock.disconnect()
+              reject(err)
+            })
+          }),
+        /AUTH_REQUIRED/
+      )
+
+      const cookieSock = ioClient(baseUrl, {
+        extraHeaders: { cookie: sessionPair },
+        transports: ['websocket'],
+        reconnection: false,
+      })
+      await new Promise<void>((resolve, reject) => {
+        cookieSock.on('connect', () => resolve())
+        cookieSock.on('connect_error', reject)
+      })
+
+      const revokedPromise = new Promise<void>((resolve) => {
+        cookieSock.on('auth_revoked', () => resolve())
+      })
+
+      // Logout revokes tokenVersion, emits auth_revoked on cookie socket, and clears cookies
+      const logoutRes = await request(app)
+        .post('/api/auth/logout')
+        .set('Cookie', cookieHeader)
+        .set('X-CSRF-Token', csrfValue)
+      assert.equal(logoutRes.status, 200)
+      await revokedPromise
+      cookieSock.disconnect()
+
+      const afterLogout = await request(app).get('/api/auth/me').set('Cookie', cookieHeader)
+      assert.equal(afterLogout.status, 401)
+    } finally {
+      if (prevCookieOnly === undefined) delete process.env['COOKIE_ONLY_AUTH']
+      else process.env['COOKIE_ONLY_AUTH'] = prevCookieOnly
+    }
+  })
+
   it('enforces bidirectional user blocking across REST, matching, discovery, Socket.IO & hides peer emails', async () => {
     const junior = await registerAndToken('Maya Junior', 'maya.priv@edu.org', 'JUNIOR')
     const senior = await registerAndToken('Elena Senior', 'elena.priv@edu.org', 'SENIOR')
@@ -257,7 +364,7 @@ describe('Phase 5 — Security, Privacy, Blocking, File Protection & Operational
       })
     assert.equal(badUpload.status, 400)
 
-    // Quarantined SharedFile record cannot be downloaded even by authorized owner
+    // Quarantined & unscanned (PENDING_SCAN) files cannot be ticketed or downloaded even by authorized owner
     const qFile = await SharedFile.create({
       uploaderId: new mongoose.Types.ObjectId(uploader.id),
       originalName: 'suspect.txt',
@@ -267,10 +374,47 @@ describe('Phase 5 — Security, Privacy, Blocking, File Protection & Operational
       category: 'OTHER',
       scanStatus: 'QUARANTINED',
     })
+    const qTicket = await request(app)
+      .post(`/api/files/${qFile.id}/ticket`)
+      .set('Authorization', `Bearer ${uploader.token}`)
+    assert.equal(qTicket.status, 403)
     const dlQuarantined = await request(app)
       .get(`/api/files/download/${qFile.id}`)
       .set('Authorization', `Bearer ${uploader.token}`)
     assert.equal(dlQuarantined.status, 403)
+
+    const pendingFile = await SharedFile.create({
+      uploaderId: new mongoose.Types.ObjectId(uploader.id),
+      originalName: 'unscanned.txt',
+      storedName: 'unscanned.txt',
+      mimeType: 'text/plain',
+      size: 10,
+      category: 'OTHER',
+      scanStatus: 'PENDING_SCAN',
+    })
+    const pendingTicket = await request(app)
+      .post(`/api/files/${pendingFile.id}/ticket`)
+      .set('Authorization', `Bearer ${uploader.token}`)
+    assert.equal(pendingTicket.status, 403)
+    const dlPending = await request(app)
+      .get(`/api/files/download/${pendingFile.id}`)
+      .set('Authorization', `Bearer ${uploader.token}`)
+    assert.equal(dlPending.status, 403)
+
+    const cleanFile = await SharedFile.create({
+      uploaderId: new mongoose.Types.ObjectId(uploader.id),
+      originalName: 'verified.txt',
+      storedName: 'verified.txt',
+      mimeType: 'text/plain',
+      size: 10,
+      category: 'OTHER',
+      scanStatus: 'CLEAN',
+    })
+    const cleanTicket = await request(app)
+      .post(`/api/files/${cleanFile.id}/ticket`)
+      .set('Authorization', `Bearer ${uploader.token}`)
+    assert.equal(cleanTicket.status, 200)
+    assert.ok(cleanTicket.body.data.ticket)
   })
 
   it('enforces admin telemetry RBAC, notification outbox dead-letter replay, migration target guard & index audit', async () => {
@@ -337,9 +481,45 @@ describe('Phase 5 — Security, Privacy, Blocking, File Protection & Operational
     assert.equal(okTarget.apply, true)
     assert.equal(okTarget.connectedDb, 'mentorlink_phase5_test')
 
-    // Verify all Mongoose schema indexes are present in isolated DB
+    // Audited admin account deletion workflow (REJECT + APPROVE_HOLD preserving non-destructive records)
+    const delReqRes = await request(app)
+      .post('/api/auth/deletion-request')
+      .set('Authorization', `Bearer ${junior.token}`)
+      .send({ reason: 'Requesting archival hold' })
+    assert.equal(delReqRes.status, 201)
+    const delId = String(delReqRes.body.data._id)
+
+    const nonAdminListDel = await request(app)
+      .get('/api/admin/deletion-requests')
+      .set('Authorization', `Bearer ${junior.token}`)
+    assert.equal(nonAdminListDel.status, 403)
+
+    const approveHoldRes = await request(app)
+      .patch(`/api/admin/deletion-requests/${delId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'APPROVE_HOLD', resolutionNote: 'Hold pending college audit window' })
+    assert.equal(approveHoldRes.status, 200)
+    assert.equal(approveHoldRes.body.data.status, 'APPROVED_FOR_RETENTION_HOLD')
+
+    const suspendedUser = await User.findById(junior.id).select('isActive tokenVersion').lean()
+    assert.equal(suspendedUser?.isActive, false, 'Approved deletion hold must suspend account non-destructively')
+    assert.ok((suspendedUser?.tokenVersion ?? 0) >= 1, 'Approved deletion hold must increment tokenVersion')
+
+    const delAudit = await AuditLog.findOne({ action: 'DELETION_REQUEST_APPROVED', targetId: delId }).lean()
+    assert.ok(delAudit, 'DELETION_REQUEST_APPROVED audit entry must be persisted')
+
+    // Non-pending deletion request cannot be processed a second time
+    const doubleReview = await request(app)
+      .patch(`/api/admin/deletion-requests/${delId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'REJECT' })
+    assert.equal(doubleReview.status, 409)
+
+    // Verify all Mongoose schema indexes and unique/partial options match DB
     const indexReport = await auditDatabaseIndexes()
     const missingTotal = indexReport.reduce((acc, r) => acc + r.missingKeys.length, 0)
+    const mismatchTotal = indexReport.reduce((acc, r) => acc + r.mismatchedOptions.length, 0)
     assert.equal(missingTotal, 0, `Missing indexes detected: ${JSON.stringify(indexReport.filter((r) => r.missingKeys.length > 0))}`)
+    assert.equal(mismatchTotal, 0, `Index option mismatches detected: ${JSON.stringify(indexReport.filter((r) => r.mismatchedOptions.length > 0))}`)
   })
 })

@@ -1,4 +1,4 @@
-﻿import { Request, Response, NextFunction } from 'express'
+import { Request, Response, NextFunction } from 'express'
 import { getMentors, getMentorById } from '../services/mentor.service'
 
 export async function listMentors(req: Request, res: Response, next: NextFunction): Promise<void> {

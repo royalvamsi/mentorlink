@@ -3,6 +3,7 @@ import {
   register,
   login,
   getMe,
+  getSession,
   forgotPassword,
   resetPassword,
   logout,
@@ -44,9 +45,11 @@ router.post('/reset-password', resetPassword)
  */
 router.post('/logout', verifyToken, logout)
 
+router.get('/session', getSession)
+
 /**
  * GET /api/auth/me
- * Returns the authenticated user's profile. Requires Bearer token.
+ * Returns the authenticated user's profile.
  */
 router.get('/me', verifyToken, getMe)
 

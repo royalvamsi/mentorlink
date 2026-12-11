@@ -26,6 +26,7 @@ export interface EnvConfig {
   readonly JWT_SECRET: string
   readonly JWT_EXPIRES_IN: string
   readonly CLIENT_ORIGIN: string
+  readonly COOKIE_ONLY_AUTH: boolean
   readonly TRUST_PROXY: boolean | number
   readonly ENABLE_API_DOCS: boolean
   readonly SMTP_HOST?: string
@@ -108,6 +109,10 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): EnvConfig {
   )
   const jwtExpiresIn = optionalEnv(raw, 'JWT_EXPIRES_IN', '7d')
   const clientOrigin = optionalEnv(raw, 'CLIENT_ORIGIN', 'http://localhost:5173')
+  const cookieOnlyAuth = parseBooleanFlag(
+    raw['COOKIE_ONLY_AUTH'],
+    nodeEnv === 'production'
+  )
   const trustProxy = parseTrustProxy(raw['TRUST_PROXY'], nodeEnv)
   const enableApiDocs = parseBooleanFlag(raw['ENABLE_API_DOCS'], nodeEnv !== 'production')
 
@@ -148,6 +153,11 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): EnvConfig {
   }
 
   if (nodeEnv === 'production') {
+    if (!cookieOnlyAuth) {
+      throw new Error(
+        'Production requires COOKIE_ONLY_AUTH=true (HttpOnly cookie-only sessions without localStorage JWT leakage)'
+      )
+    }
     if (
       jwtSecret.length < MIN_PRODUCTION_JWT_SECRET_LENGTH ||
       INSECURE_JWT_SECRETS.has(jwtSecret.toLowerCase())
@@ -187,6 +197,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): EnvConfig {
     JWT_SECRET: jwtSecret,
     JWT_EXPIRES_IN: jwtExpiresIn,
     CLIENT_ORIGIN: clientOrigin,
+    COOKIE_ONLY_AUTH: cookieOnlyAuth,
     TRUST_PROXY: trustProxy,
     ENABLE_API_DOCS: enableApiDocs,
     SMTP_HOST: smtpHost,
@@ -230,3 +241,13 @@ export function validateProductionIntegrations(config: EnvConfig = env): void {
 }
 
 export const env: EnvConfig = loadEnv()
+
+export function isCookieOnlyAuth(config: EnvConfig = env): boolean {
+  const runtimeOverride = process.env['COOKIE_ONLY_AUTH']?.trim().toLowerCase()
+  if (config.NODE_ENV === 'production' || process.env['NODE_ENV'] === 'production') {
+    return true
+  }
+  if (runtimeOverride === 'true' || runtimeOverride === '1') return true
+  if (runtimeOverride === 'false' || runtimeOverride === '0') return false
+  return config.COOKIE_ONLY_AUTH
+}

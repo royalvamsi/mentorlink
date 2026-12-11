@@ -2,7 +2,7 @@ import { Server as HttpServer } from 'http'
 import { Server as SocketServer, Socket } from 'socket.io'
 import jwt from 'jsonwebtoken'
 import { Types } from 'mongoose'
-import { env } from '../config/env'
+import { env, isCookieOnlyAuth } from '../config/env'
 import { isOriginAllowed } from '../config/cors'
 import { JwtPayload } from '../types/auth.types'
 import { saveMessageIdempotent, markRead } from '../services/chat.service'
@@ -172,12 +172,20 @@ export function initSocket(httpServer: HttpServer) {
 
   // ─── JWT Authentication Middleware ───────────────────────────────────────
   io.use(async (socket: Socket, next) => {
+    const handshakeOrigin = socket.handshake.headers?.['origin']
+    if (typeof handshakeOrigin === 'string' && !isOriginAllowed(handshakeOrigin)) {
+      return next(new Error('AUTH_ORIGIN_BLOCKED: Origin not allowed'))
+    }
+
+    const cookieOnly = isCookieOnlyAuth()
     const rawAuth = socket.handshake.auth?.['token'] || socket.handshake.headers?.['authorization']
     const cookieToken = parseSessionCookie(socket.handshake.headers?.['cookie'], 'ml_session')
-    const token =
-      typeof rawAuth === 'string' && rawAuth.trim()
-        ? rawAuth.replace(/^Bearer\s+/i, '').trim()
-        : cookieToken
+    const token = cookieOnly
+      ? cookieToken
+      : cookieToken ||
+        (typeof rawAuth === 'string' && rawAuth.trim()
+          ? rawAuth.replace(/^Bearer\s+/i, '').trim()
+          : undefined)
 
     if (!token) {
       return next(new Error('AUTH_REQUIRED: Authentication required'))

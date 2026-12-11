@@ -5,7 +5,7 @@ import {
   useRef,
   type ReactNode,
 } from 'react'
-import { authService } from '../services/authService'
+import { authService, setClientSessionActive } from '../services/authService'
 import { AuthContext, type LogoutOptions } from './authContextObject'
 import type { AuthState, LoginData, RegisterData, User } from '../types/auth'
 
@@ -13,7 +13,7 @@ import type { AuthState, LoginData, RegisterData, User } from '../types/auth'
 
 type Action =
   | { type: 'SET_LOADING'; payload: boolean }
-  | { type: 'SET_USER'; payload: { user: User; token: string } }
+  | { type: 'SET_USER'; payload: { user: User } }
   | { type: 'CLEAR_USER' }
 
 function reducer(state: AuthState, action: Action): AuthState {
@@ -24,7 +24,7 @@ function reducer(state: AuthState, action: Action): AuthState {
       return {
         ...state,
         user: action.payload.user,
-        token: action.payload.token,
+        token: null,
         isAuthenticated: true,
         isLoading: false,
       }
@@ -37,7 +37,7 @@ function reducer(state: AuthState, action: Action): AuthState {
 
 const initialState: AuthState = {
   user: null,
-  token: localStorage.getItem('ml_token'),
+  token: null,
   isLoading: true,
   isAuthenticated: false,
 }
@@ -51,48 +51,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Listen for 401 unauthorized events from API interceptor without full-page reload
   useEffect(() => {
     const handleUnauthorized = () => {
-      localStorage.removeItem('ml_token')
+      setClientSessionActive(false)
       dispatch({ type: 'CLEAR_USER' })
     }
     window.addEventListener('ml:unauthorized', handleUnauthorized)
     return () => window.removeEventListener('ml:unauthorized', handleUnauthorized)
   }, [])
 
-  // Hydrate auth state from stored token on mount
+  // Hydrate auth state strictly from HttpOnly server session cookie (zero localStorage JWT)
   useEffect(() => {
-    const token = localStorage.getItem('ml_token')
-    if (!token) {
-      dispatch({ type: 'CLEAR_USER' })
-      return
+    try {
+      localStorage.removeItem('ml_token')
+    } catch {
+      // Ignore storage availability errors
     }
+
     authService
-      .getMe()
-      .then((user) => {
-        const activeToken = user.token || token
-        if (user.token && user.token !== token) {
-          localStorage.setItem('ml_token', user.token)
+      .getSession()
+      .then((session) => {
+        if (session.authenticated && session.user) {
+          dispatch({ type: 'SET_USER', payload: { user: session.user } })
+        } else {
+          dispatch({ type: 'CLEAR_USER' })
         }
-        dispatch({ type: 'SET_USER', payload: { user, token: activeToken } })
       })
       .catch(() => {
-        localStorage.removeItem('ml_token')
+        setClientSessionActive(false)
         dispatch({ type: 'CLEAR_USER' })
       })
   }, [])
 
-
   const login = useCallback(async (data: LoginData) => {
     isLoggingOutRef.current = false
     const result = await authService.login(data)
-    localStorage.setItem('ml_token', result.token)
-    dispatch({ type: 'SET_USER', payload: { user: result.user, token: result.token } })
+    dispatch({ type: 'SET_USER', payload: { user: result.user } })
   }, [])
 
   const register = useCallback(async (data: RegisterData) => {
     isLoggingOutRef.current = false
     const result = await authService.register(data)
-    localStorage.setItem('ml_token', result.token)
-    dispatch({ type: 'SET_USER', payload: { user: result.user, token: result.token } })
+    dispatch({ type: 'SET_USER', payload: { user: result.user } })
   }, [])
 
   const logout = useCallback(async (options?: LogoutOptions | unknown) => {
@@ -101,6 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const skipServerCall =
       Boolean(options && typeof options === 'object' && 'skipServerCall' in options && (options as LogoutOptions).skipServerCall === true)
     try {
+      setClientSessionActive(false)
       if (!skipServerCall) {
         try {
           await authService.logout()
@@ -108,7 +107,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // Ignore network errors on logout
         }
       }
-      localStorage.removeItem('ml_token')
       dispatch({ type: 'CLEAR_USER' })
     } finally {
       isLoggingOutRef.current = false

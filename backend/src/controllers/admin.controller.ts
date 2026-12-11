@@ -2,12 +2,11 @@ import { Request, Response, NextFunction } from 'express'
 import {
   submitReport, getReports, resolveReport,
   listUsers, updateUserRole, patchUserStatus, removePost, removeComment,
-  getAdminStats, AdminError,
+  getAdminStats, AdminError, listDeletionRequestsAdmin, reviewDeletionRequest,
 } from '../services/admin.service'
 import { getAuditLogs, recordAuditLog } from '../services/audit.service'
 import { getOutboxStatusSummary, replayFailedOutboxEntries } from '../services/notification.service'
 import { getOperationalMetricsSnapshot } from '../utils/telemetry'
-import DeletionRequest from '../models/DeletionRequest'
 import type { ReportReason, ReportStatus, ReportTargetType } from '../models/Report'
 
 function handleErr(err: unknown, res: Response, next: NextFunction): void {
@@ -173,14 +172,34 @@ export async function replayNotificationOutbox(req: Request, res: Response, next
   }
 }
 
-export async function listDeletionRequests(_req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function listDeletionRequests(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const requests = await DeletionRequest.find()
-      .populate('userId', 'name email role isActive')
-      .sort({ createdAt: -1 })
-      .limit(50)
-      .lean()
-    res.status(200).json({ status: 'success', data: requests })
+    const { status, page } = req.query as { status?: string; page?: string }
+    const data = await listDeletionRequestsAdmin(status, page ? Number(page) : 1)
+    res.status(200).json({ status: 'success', data })
+  } catch (err) {
+    handleErr(err, res, next)
+  }
+}
+
+export async function reviewDeletionRequestCtrl(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { action, resolutionNote } = req.body as {
+      action?: 'APPROVE_HOLD' | 'REJECT'
+      resolutionNote?: string
+    }
+    if (!action) {
+      res.status(400).json({ status: 'error', message: 'Review action (APPROVE_HOLD or REJECT) is required' })
+      return
+    }
+    const data = await reviewDeletionRequest(
+      req.user!.userId,
+      req.params['id'] as string,
+      action,
+      resolutionNote,
+      req.id
+    )
+    res.status(200).json({ status: 'success', data })
   } catch (err) {
     handleErr(err, res, next)
   }

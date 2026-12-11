@@ -2,6 +2,7 @@ import Report from '../models/Report'
 import User from '../models/User'
 import Message from '../models/Message'
 import { Post, Comment } from '../models/Forum'
+import DeletionRequest from '../models/DeletionRequest'
 import mongoose, { Schema, model, Types } from 'mongoose'
 import type { ReportTargetType, ReportReason, ReportStatus } from '../models/Report'
 import { evictUserCache } from '../middleware/verifyToken'
@@ -11,6 +12,7 @@ import { withOptionalTransaction } from '../utils/dbTransaction'
 import { recordAuditLog } from './audit.service'
 import { evictMatchingCache } from './matching.service'
 import { collectDescendantCommentIds } from './forum.service'
+import { createNotification } from './notification.service'
 
 /** Escape regex special chars to prevent ReDoS injection */
 function escapeRegex(str: string): string {
@@ -403,4 +405,170 @@ export async function getAdminStats() {
   ])
   const roleBreakdown = await User.aggregate([{ $group: { _id: '$role', count: { $sum: 1 } } }])
   return { totalUsers, totalReports, pendingReports, totalPosts, roleBreakdown }
+}
+
+// ─── Account Deletion Requests (Audited Retention-Hold Processing) ──────────
+
+export async function listDeletionRequestsAdmin(status?: string, page = 1, pageSize = 25) {
+  const filter: Record<string, unknown> = {}
+  if (
+    status &&
+    ['PENDING', 'APPROVED_FOR_RETENTION_HOLD', 'REJECTED', 'COMPLETED', 'CANCELLED'].includes(status)
+  ) {
+    filter['status'] = status
+  }
+  const safePage = Math.max(1, Number.isFinite(page) ? page : 1)
+  const safeSize = Math.min(Math.max(1, Number.isFinite(pageSize) ? pageSize : 25), 100)
+  const skip = (safePage - 1) * safeSize
+
+  const [requests, total] = await Promise.all([
+    DeletionRequest.find(filter)
+      .populate('userId', 'name email role isActive')
+      .populate('processedBy', 'name email')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(safeSize)
+      .lean(),
+    DeletionRequest.countDocuments(filter),
+  ])
+  return { requests, total, page: safePage, totalPages: Math.ceil(total / safeSize) }
+}
+
+export async function reviewDeletionRequest(
+  adminUserId: string,
+  requestId: string,
+  action: 'APPROVE_HOLD' | 'REJECT',
+  resolutionNote?: string,
+  correlationId?: string
+) {
+  assertValidObjectId(requestId, 'deletion request ID')
+  if (action !== 'APPROVE_HOLD' && action !== 'REJECT') {
+    throw new AdminError(400, 'Invalid deletion review action (expected APPROVE_HOLD or REJECT)')
+  }
+
+  const cleanNote =
+    typeof resolutionNote === 'string' && resolutionNote.trim()
+      ? resolutionNote.trim().slice(0, 500)
+      : undefined
+
+  const {
+    result: { updatedRequest, targetUserId, targetRole },
+  } = await withOptionalTransaction(async (session) => {
+    await acquireAdminCountGuard(session)
+
+    const reqQuery = DeletionRequest.findById(requestId)
+    if (session) reqQuery.session(session)
+    const delReq = await reqQuery
+    if (!delReq) {
+      throw new AdminError(404, 'Deletion request not found')
+    }
+    if (delReq.status !== 'PENDING') {
+      throw new AdminError(409, `Cannot process deletion request in ${delReq.status} state`)
+    }
+
+    const userObjId = delReq.userId
+    const userIdStr = userObjId.toString()
+
+    if (action === 'APPROVE_HOLD') {
+      if (adminUserId === userIdStr) {
+        throw new AdminError(400, 'Administrators cannot approve retention-hold suspension on their own active account')
+      }
+
+      const targetQuery = User.findById(userObjId).select('+tokenVersion')
+      if (session) targetQuery.session(session)
+      const targetUser = await targetQuery
+      if (!targetUser) {
+        throw new AdminError(404, 'Target user record no longer exists')
+      }
+
+      if (targetUser.role === 'ADMIN' && targetUser.isActive !== false) {
+        const otherAdmins = await User.countDocuments({
+          _id: { $ne: targetUser._id },
+          role: 'ADMIN',
+          isActive: { $ne: false },
+        }).session(session)
+        if (otherAdmins < 1) {
+          throw new AdminError(400, 'Cannot suspend the last active administrator via deletion hold')
+        }
+      }
+
+      // Suspend & revoke sessions non-destructively — preserve historical/audit data pending legal retention clearance
+      targetUser.isActive = false
+      targetUser.tokenVersion = (targetUser.tokenVersion ?? 0) + 1
+      await targetUser.save(session ? { session } : undefined)
+
+      delReq.status = 'APPROVED_FOR_RETENTION_HOLD'
+      delReq.processedAt = new Date()
+      delReq.processedBy = new Types.ObjectId(adminUserId)
+      delReq.resolutionNote =
+        cleanNote ?? 'Account suspended and placed on retention hold pending institutional retention policy sign-off.'
+      await delReq.save(session ? { session } : undefined)
+
+      await recordAuditLog(
+        {
+          actorId: adminUserId,
+          actorRole: 'ADMIN',
+          action: 'DELETION_REQUEST_APPROVED',
+          targetType: 'DELETION',
+          targetId: delReq.id,
+          correlationId,
+          metadata: {
+            targetUserId: userIdStr,
+            targetRole: targetUser.role,
+            retentionMode: 'SUSPEND_AND_HOLD_RECORDS',
+            ...(cleanNote ? { resolutionNote: cleanNote } : {}),
+          },
+        },
+        session
+      )
+
+      return { updatedRequest: delReq, targetUserId: userIdStr, targetRole: targetUser.role }
+    }
+
+    delReq.status = 'REJECTED'
+    delReq.processedAt = new Date()
+    delReq.processedBy = new Types.ObjectId(adminUserId)
+    delReq.resolutionNote = cleanNote ?? 'Deletion request rejected by administrator.'
+    await delReq.save(session ? { session } : undefined)
+
+    await recordAuditLog(
+      {
+        actorId: adminUserId,
+        actorRole: 'ADMIN',
+        action: 'DELETION_REQUEST_REJECTED',
+        targetType: 'DELETION',
+        targetId: delReq.id,
+        correlationId,
+        metadata: {
+          targetUserId: userIdStr,
+          ...(cleanNote ? { resolutionNote: cleanNote } : {}),
+        },
+      },
+      session
+    )
+
+    return { updatedRequest: delReq, targetUserId: userIdStr, targetRole: 'USER' }
+  })
+
+  if (action === 'APPROVE_HOLD') {
+    evictUserCache(targetUserId)
+    evictMatchingCache()
+    disconnectUserSockets(
+      targetUserId,
+      'Your account has been suspended under an approved deletion retention hold.'
+    )
+    void targetRole
+  } else {
+    await createNotification(
+      targetUserId,
+      'SYSTEM',
+      'Account Deletion Request Update',
+      cleanNote || 'Your account deletion request was reviewed and rejected by an administrator.',
+      '/profile',
+      undefined,
+      { dedupeKey: `deletion:rejected:${requestId}` }
+    ).catch(() => {})
+  }
+
+  return updatedRequest
 }

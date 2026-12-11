@@ -1,4 +1,6 @@
 import { Request, Response, NextFunction, CookieOptions } from 'express'
+import crypto from 'crypto'
+import jwt from 'jsonwebtoken'
 import {
   registerUser,
   loginUser,
@@ -11,11 +13,14 @@ import {
   getMyDeletionRequest,
   AuthServiceError,
 } from '../services/auth.service'
-import { env } from '../config/env'
+import { env, isCookieOnlyAuth } from '../config/env'
+import { parseCookieToken, validateUserStatus } from '../middleware/verifyToken'
+import type { JwtPayload } from '../types/auth.types'
 
 const SESSION_COOKIE_NAME = 'ml_session'
+const CSRF_COOKIE_NAME = 'ml_csrf'
 
-function getSessionCookieOptions(): CookieOptions {
+function getSessionCookieOptions(httpOnly = true): CookieOptions {
   const isProd = env.NODE_ENV === 'production'
   const rawSameSite = process.env['COOKIE_SAME_SITE']?.trim().toLowerCase()
   const sameSite: 'lax' | 'strict' | 'none' =
@@ -27,13 +32,23 @@ function getSessionCookieOptions(): CookieOptions {
   const cookieDomain = process.env['COOKIE_DOMAIN']?.trim() || undefined
 
   return {
-    httpOnly: true,
+    httpOnly,
     secure: isProd || sameSite === 'none',
     sameSite,
     path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000,
     ...(cookieDomain ? { domain: cookieDomain } : {}),
   }
+}
+
+function setSessionCookies(res: Response, token: string): void {
+  res.cookie(SESSION_COOKIE_NAME, token, getSessionCookieOptions(true))
+  res.cookie(CSRF_COOKIE_NAME, crypto.randomBytes(24).toString('hex'), getSessionCookieOptions(false))
+}
+
+function clearSessionCookies(res: Response): void {
+  res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(true))
+  res.clearCookie(CSRF_COOKIE_NAME, getSessionCookieOptions(false))
 }
 import {
   RegisterRequestBody,
@@ -70,11 +85,12 @@ export async function register(
 ): Promise<void> {
   try {
     const result = await registerUser(req.body)
-    res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions())
+    setSessionCookies(res, result.token)
+    const responseData = isCookieOnlyAuth() ? { user: result.user } : result
     res.status(201).json({
       status: 'success',
       message: 'Account created successfully',
-      data: result,
+      data: responseData,
     })
   } catch (err) {
     handleError(err, res, next)
@@ -86,7 +102,7 @@ export async function register(
 /**
  * POST /api/auth/login
  *
- * Validates credentials and returns a JWT on success.
+ * Validates credentials and issues a session cookie (omitting raw token in cookie-only mode).
  */
 export async function login(
   req: Request<object, object, LoginRequestBody>,
@@ -95,24 +111,24 @@ export async function login(
 ): Promise<void> {
   try {
     const result = await loginUser(req.body)
-    res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions())
+    setSessionCookies(res, result.token)
+    const responseData = isCookieOnlyAuth() ? { user: result.user } : result
     res.status(200).json({
       status: 'success',
       message: 'Login successful',
-      data: result,
+      data: responseData,
     })
   } catch (err) {
     handleError(err, res, next)
   }
 }
 
-// ─── Get Me ──────────────────────────────────────────────────────────────────
+// ─── Get Me & Session Hydration ──────────────────────────────────────────────
 
 /**
  * GET /api/auth/me
  *
  * Returns the authenticated user's safe profile.
- * Requires a valid Bearer token (verifyToken middleware).
  */
 export async function getMe(
   req: Request,
@@ -121,7 +137,87 @@ export async function getMe(
 ): Promise<void> {
   try {
     const result = await getMeUser(req.user!.userId, req.tokenRole ?? req.user?.role)
+    if (result.token) {
+      res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions(true))
+    }
+    if (isCookieOnlyAuth()) {
+      const { token: _omitted, ...safeProfile } = result
+      void _omitted
+      res.status(200).json({ status: 'success', data: safeProfile })
+      return
+    }
     res.status(200).json({ status: 'success', data: result })
+  } catch (err) {
+    handleError(err, res, next)
+  }
+}
+
+/**
+ * GET /api/auth/session
+ *
+ * Non-throwing session hydration endpoint for SPA startup.
+ * Avoids 401 console errors on public routes while validating HttpOnly cookies,
+ * suspending blocked accounts explicitly with 403, and rotating cookies if role changed.
+ */
+export async function getSession(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const cookieToken = parseCookieToken(req.headers.cookie, SESSION_COOKIE_NAME)
+    const authHeader = req.headers.authorization
+    const allowBearer = !isCookieOnlyAuth()
+    const token =
+      !cookieToken && allowBearer && authHeader?.startsWith('Bearer ')
+        ? authHeader.split(' ')[1]
+        : cookieToken
+
+    if (!token) {
+      res.status(200).json({ status: 'success', data: { authenticated: false, user: null } })
+      return
+    }
+
+    let decoded: JwtPayload
+    try {
+      decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload
+    } catch {
+      clearSessionCookies(res)
+      res.status(200).json({ status: 'success', data: { authenticated: false, user: null } })
+      return
+    }
+
+    const tokenVersion = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0
+    const validation = await validateUserStatus(decoded.userId, tokenVersion)
+    if (!validation.valid) {
+      clearSessionCookies(res)
+      if (validation.statusCode === 403) {
+        res.status(403).json({
+          status: 'error',
+          message: validation.error || 'Your account has been suspended.',
+        })
+        return
+      }
+      res.status(200).json({ status: 'success', data: { authenticated: false, user: null } })
+      return
+    }
+
+    const profile = await getMeUser(decoded.userId, decoded.role)
+    if (profile.token) {
+      res.cookie(SESSION_COOKIE_NAME, profile.token, getSessionCookieOptions(true))
+    }
+    if (!parseCookieToken(req.headers.cookie, CSRF_COOKIE_NAME)) {
+      res.cookie(CSRF_COOKIE_NAME, crypto.randomBytes(24).toString('hex'), getSessionCookieOptions(false))
+    }
+    const { token: _omitted, ...safeUser } = profile
+    void _omitted
+    res.status(200).json({
+      status: 'success',
+      data: {
+        authenticated: true,
+        user: safeUser,
+      },
+    })
   } catch (err) {
     handleError(err, res, next)
   }
@@ -189,7 +285,7 @@ export async function logout(
 ): Promise<void> {
   try {
     const result = await logoutUser(req.user!.userId)
-    res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions())
+    clearSessionCookies(res)
     res.status(200).json({
       status: 'success',
       message: result.message,

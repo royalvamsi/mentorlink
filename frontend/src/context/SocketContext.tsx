@@ -14,7 +14,7 @@ function isSocketAuthFailure(message: string): boolean {
 }
 
 export function SocketProvider({ children }: { children: ReactNode }) {
-  const { token, isAuthenticated, user, logout } = useAuth()
+  const { isAuthenticated, user, logout } = useAuth()
   const [socket, setSocket] = useState<Socket | null>(null)
   const [connectionState, setConnectionState] = useState<SocketConnectionState>('idle')
   const [authError, setAuthError] = useState<string | null>(null)
@@ -26,7 +26,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   const userId = user?.id ?? null
 
   useEffect(() => {
-    if (!isAuthenticated || !token || !userId) {
+    if (!isAuthenticated || !userId) {
       setSocket(null)
       setConnectionState('idle')
       setAuthError(null)
@@ -47,7 +47,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       .catch(() => {})
 
     const client = io(API_URL, {
-      auth: { token },
+      withCredentials: true,
       reconnection: true,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 10000,
@@ -142,7 +142,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setConnectionState('idle')
       setOnlineUsers([])
     }
-  }, [isAuthenticated, token, userId, logout])
+  }, [isAuthenticated, userId, logout])
 
   const isUserOnline = useCallback(
     (peerId: string): boolean => onlineUsers.includes(peerId),
