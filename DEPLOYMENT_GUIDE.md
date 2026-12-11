@@ -80,8 +80,7 @@ See [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) for the complete list
 1. Connect repository to Vercel with Root Directory set to `frontend`.
 2. Build Command: `npm run build` | Output Directory: `dist`.
 3. Set Environment Variables:
-   - `VITE_API_URL=https://api.yourdomain.edu` (no trailing slash)
-   - `VITE_SOCKET_URL=https://api.yourdomain.edu` (optional override; defaults to `VITE_API_URL`)
+   - `VITE_API_URL=https://api.yourdomain.edu` (no trailing slash — used by both Axios REST requests and Socket.IO connections)
 4. `frontend/vercel.json` configures:
    - Client-side SPA fallback (`/(.*) -> /index.html`).
    - Immutable caching on `/assets/(.*)`.
