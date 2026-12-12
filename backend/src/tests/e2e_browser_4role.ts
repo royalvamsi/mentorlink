@@ -437,8 +437,19 @@ export async function runFourRoleBrowserE2E(): Promise<void> {
     await juniorPage.waitForSelector('[role="dialog"][aria-modal="true"]', { timeout: 10000 })
     const titleInput = await juniorPage.$('[role="dialog"] input:not([type="date"])')
     await titleInput!.type('Prepare SWE Resume')
+    const goalCreateResponsePromise = juniorPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' && response.url() === 'http://localhost:5000/api/goals',
+      { timeout: 20000 }
+    )
     await juniorPage.click('[role="dialog"] button[type="submit"]')
-    await juniorPage.waitForFunction(() => document.body.innerText.includes('Prepare SWE Resume'), { timeout: 10000 })
+    const goalCreateResponse = await goalCreateResponsePromise
+    assert.equal(
+      goalCreateResponse.status(),
+      201,
+      `Goal creation failed: ${await goalCreateResponse.text()}`
+    )
+    await juniorPage.waitForFunction(() => document.body.innerText.includes('Prepare SWE Resume'), { timeout: 20000 })
 
     await juniorPage.goto(`${BASE_URL}/forum`, { waitUntil: 'networkidle0' })
     const createPostBtn = await juniorPage.waitForSelector('button ::-p-text(Create New Post)', { timeout: 10000 })

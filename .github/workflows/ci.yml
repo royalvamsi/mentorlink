@@ -25,6 +25,12 @@ jobs:
 
       - name: Install MongoDB 8.0 Community Server (for isolated replica set tests)
         run: |
+          for source in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            [ -f "$source" ] || continue
+            if grep -q 'packages.microsoft.com' "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y gnupg curl
           curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
@@ -107,6 +113,12 @@ jobs:
 
       - name: Install MongoDB 8.0 & Chromium for headless browser E2E
         run: |
+          for source in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+            [ -f "$source" ] || continue
+            if grep -q 'packages.microsoft.com' "$source"; then
+              sudo mv "$source" "$source.disabled"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y gnupg curl chromium-browser || sudo apt-get install -y gnupg curl chromium
           curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
