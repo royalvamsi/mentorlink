@@ -231,11 +231,12 @@ Run using two real test accounts (`staging-junior@...`, `staging-mentor@...`) + 
 
 ## 10. Staging Acceptance Checklist
 
-- [x] `git push -u origin phase-2/hardening` completed cleanly and CI (`backend`, `frontend`, `browser-e2e`) passed remotely on GitHub Actions (`48858640542` / `48858649004`; re-verified after Phase B6/B7 fixes).
+- [x] `git push -u origin phase-2/hardening` completed cleanly and CI (`backend`, `frontend`, `browser-e2e`) passed remotely on GitHub Actions at commit `a9c2b68` (`push` #9 [`48945315249`](https://github.com/royalvamsi/mentorlink/actions/runs/48945315249) and `pull_request` #10 [`48945320674`](https://github.com/royalvamsi/mentorlink/actions/runs/48945320674)).
+- [ ] All 20 GitHub JavaScript CodeQL alerts exported/reviewed in GitHub Security (unauthenticated API returned `401 Unauthorized`; remediate any confirmed critical/high alerts prior to public staging deploy).
 - [x] Staging MongoDB Atlas replica set (`mentorlink_staging`) provisioned and `init:indexes` + Migrations `001`, `002`, `003` dry-run + `--apply --confirm-db=mentorlink_staging` completed via `--env-file=.env.staging`.
 - [x] `npm run check:indexes -- --env-file=.env.staging` passed (`0` missing collections, `0` missing keys across `19` models / `79` declared indexes, `0` mismatched options).
 - [x] `npm run bootstrap:admin -- --env-file=.env.staging --confirm-db=mentorlink_staging` created the initial Staging `ADMIN` cleanly via hidden password prompt (`20` collections, `99` total indexes, `3` documents).
-- [x] Pre-migration & post-bootstrap `mentorlink_staging` compressed backups + B5 isolated local replica-set restore drill (`21/21` collections, `100/100` indexes, `144/144` docs, BSON SHA-256 verified against `8.3.8` with cross-version `8.0.40 -> 8.3.8` caveat documented).
+- [x] Pre-migration & post-bootstrap `mentorlink_staging` compressed backups + B5 isolated `mentorlink_tx_verify` local replica-set restore drill (`21/21` collections, `100/100` indexes, `144/144` docs, BSON SHA-256 verified against `8.3.8`; cross-version `8.0.40 -> 8.3.8` caveat documented; `mentorlink_staging` restore drill & local `8.0.x` parity still untested).
 - [ ] Render Staging Backend deployed (`NODE_ENV=production`, `COOKIE_ONLY_AUTH=true`, `MALWARE_SCANNER_VERIFIED=false`) and `GET /api/health/ready` returns `200 OK`.
 - [ ] Vercel Staging Frontend deployed (`VITE_API_URL` configured) on matching apex subdomain (`COOKIE_DOMAIN` active).
 - [ ] `npm run smoke:providers -- --confirm-smoke --email-to=<operator>` succeeded for DB ping + real email delivery.
