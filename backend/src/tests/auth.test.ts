@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
-import bcrypt from 'bcryptjs'
+import { hashPassword, comparePassword } from '../utils/passwordHash'
 import { env } from '../config/env'
 import { USER_ROLES, type UserRole } from '../types/auth.types'
 
@@ -13,16 +13,15 @@ describe('Phase 18 — Authentication Unit & Security Tests', () => {
 
   it('should correctly hash and verify passwords using bcrypt', async () => {
     const password = 'SecurePassword123!'
-    const saltRounds = 12
-    const hash = await bcrypt.hash(password, saltRounds)
+    const hash = await hashPassword(password, 12)
 
     assert.notEqual(hash, password)
     assert.ok(hash.startsWith('$2'))
 
-    const isMatch = await bcrypt.compare(password, hash)
+    const isMatch = await comparePassword(password, hash)
     assert.equal(isMatch, true)
 
-    const isWrongMatch = await bcrypt.compare('WrongPassword', hash)
+    const isWrongMatch = await comparePassword('WrongPassword', hash)
     assert.equal(isWrongMatch, false)
   })
 

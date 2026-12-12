@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import type { MentorProfile } from '../services/mentorService'
-import { ShieldCheck, Calendar, ArrowUpRight, Sparkles } from 'lucide-react'
+import { ShieldCheck, Calendar, ArrowUpRight, Sparkles, Star } from 'lucide-react'
 
 const ROLE_COLORS: Record<string, string> = {
   SENIOR: 'bg-teal-50 text-teal-700 border-teal-200/80',
@@ -78,11 +78,25 @@ export function MentorCard({ mentor, matchScore }: Props) {
           </div>
         )}
 
-        {/* Availability */}
-        {profile.availabilityNote && (
-          <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-4">
-            <Calendar className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-            <span className="truncate">{profile.availabilityNote}</span>
+        {/* Availability & Rating */}
+        {(profile.availabilityNote || mentor.openSlotsCount !== undefined || (mentor.reviewCount ?? 0) > 0) && (
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-500 mb-4 flex-wrap">
+            {(profile.availabilityNote || mentor.openSlotsCount !== undefined) && (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Calendar className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <span className="truncate">
+                  {mentor.openSlotsCount !== undefined
+                    ? `${mentor.openSlotsCount} open slot${mentor.openSlotsCount === 1 ? '' : 's'}`
+                    : profile.availabilityNote}
+                </span>
+              </div>
+            )}
+            {(mentor.reviewCount ?? 0) > 0 && mentor.averageRating !== null && mentor.averageRating !== undefined && (
+              <span className="inline-flex items-center gap-1 text-amber-700 font-semibold bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200/80">
+                <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
+                {mentor.averageRating.toFixed(1)} ({mentor.reviewCount})
+              </span>
+            )}
           </div>
         )}
       </div>

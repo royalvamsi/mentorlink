@@ -8,10 +8,20 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') })
 
 const BASE_URL = 'http://localhost:5000/api'
 
-async function api(endpoint: string, options: RequestInit = {}, token?: string): Promise<any> {
+interface ApiResponse<T = Record<string, unknown>> {
+  status: string
+  message?: string
+  data: T
+}
+
+async function api<T = Record<string, unknown>>(
+  endpoint: string,
+  options: RequestInit = {},
+  token?: string
+): Promise<ApiResponse<T>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> || {}),
+    ...((options.headers as Record<string, string>) || {}),
   }
   if (token) headers['Authorization'] = `Bearer ${token}`
 
@@ -21,7 +31,7 @@ async function api(endpoint: string, options: RequestInit = {}, token?: string):
   })
 
   const text = await res.text()
-  let data: any
+  let data: unknown
   try {
     data = JSON.parse(text)
   } catch {
@@ -29,9 +39,13 @@ async function api(endpoint: string, options: RequestInit = {}, token?: string):
   }
 
   if (!res.ok) {
-    throw new Error(`[${res.status}] ${endpoint}: ${data?.message || text}`)
+    const msg =
+      typeof data === 'object' && data !== null && 'message' in data
+        ? String((data as { message?: unknown }).message)
+        : text
+    throw new Error(`[${res.status}] ${endpoint}: ${msg}`)
   }
-  return data
+  return data as ApiResponse<T>
 }
 
 async function runE2E() {
@@ -45,14 +59,14 @@ async function runE2E() {
   const adminEmail = `admin_${timestamp}@college.edu`
   const password = 'StrongPassword123!'
 
-  let studentToken = ''
-  let studentId = ''
-  let mentorToken = ''
+  let studentToken: string
+  let studentId: string
+  let mentorToken: string
   let mentorId = ''
-  let alumniToken = ''
+  let alumniToken: string
   let alumniId = ''
-  let adminToken = ''
-  let adminId = ''
+  let adminToken: string
+  let adminId: string
 
   try {
     // ──────────────────────────────────────────────────────────────────────────
@@ -60,7 +74,7 @@ async function runE2E() {
     // ──────────────────────────────────────────────────────────────────────────
     console.log('--- Step 1: Student & Senior Registration & Login ---')
     // 1.1 Register Student
-    const regStudent = await api('/auth/register', {
+    const regStudent = await api<{ token: string; user: { id: string } }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ name: 'Alex Junior', email: studentEmail, password, role: 'JUNIOR' }),
     })
@@ -70,7 +84,7 @@ async function runE2E() {
     console.log('✔ Junior registered:', studentEmail)
 
     // 1.2 Register Senior Mentor
-    const regMentor = await api('/auth/register', {
+    const regMentor = await api<{ token: string; user: { id: string } }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ name: 'Jordan Senior', email: mentorEmail, password, role: 'SENIOR' }),
     })
@@ -106,9 +120,9 @@ async function runE2E() {
 
     // 1.4 Find Mentor (Mentor Discovery)
     console.log('\n--- Step 3: Find Mentor in Directory ---')
-    const discovery = await api('/mentors?search=Jordan', {}, studentToken)
+    const discovery = await api<{ mentors: Array<{ _id?: string; userId?: string; name: string }> }>('/mentors?search=Jordan', {}, studentToken)
     assert.ok(Array.isArray(discovery.data.mentors))
-    const foundMentor = discovery.data.mentors.find((m: any) => m._id === mentorId || m.name === 'Jordan Senior')
+    const foundMentor = discovery.data.mentors.find((m) => m._id === mentorId || m.userId === mentorId || m.name === 'Jordan Senior')
     assert.ok(foundMentor, 'Registered mentor should be discoverable')
     console.log(`✔ Found mentor in directory: ${foundMentor.name}`)
 
@@ -127,15 +141,15 @@ async function runE2E() {
 
     // 1.6 Mentor Accepts Request
     console.log('\n--- Step 5: Mentor Accepts Request ---')
-    const incomingReqs = await api('/mentorships/requests', {}, mentorToken)
-    assert.ok(incomingReqs.data.some((r: any) => r._id === requestId))
+    const incomingReqs = await api<Array<{ _id: string }>>('/mentorships/requests', {}, mentorToken)
+    assert.ok(incomingReqs.data.some((r) => r._id === requestId))
     const acceptRes = await api(`/mentorships/request/${requestId}/accept`, { method: 'PUT' }, mentorToken)
     assert.equal(acceptRes.status, 'success')
     console.log('✔ Mentorship request accepted by mentor')
 
     // 1.7 Chat: Open Conversation & Message Exchange
     console.log('\n--- Step 6: Chat & Messaging ---')
-    const convRes = await api('/chat/conversations', {
+    const convRes = await api<{ _id?: string; conversation?: { _id: string } }>('/chat/conversations', {
       method: 'POST',
       body: JSON.stringify({ userId: mentorId }),
     }, studentToken)
@@ -147,9 +161,13 @@ async function runE2E() {
     assert.ok(savedMsg && savedMsg._id, 'Message should be saved')
     console.log('✔ Student message created in conversation')
 
-    const msgsList = await api(`/chat/conversations/${conversationId}/messages`, {}, mentorToken)
+    const msgsList = await api<Array<{ content?: string }> | { messages?: Array<{ content?: string }> }>(
+      `/chat/conversations/${conversationId}/messages`,
+      {},
+      mentorToken
+    )
     const messages = Array.isArray(msgsList.data) ? msgsList.data : msgsList.data?.messages || []
-    assert.ok(messages.some((m: any) => m.content?.includes('Hello Jordan')))
+    assert.ok(messages.some((m) => m.content?.includes('Hello Jordan')))
     console.log('✔ Mentor successfully retrieved conversation message')
 
     // 1.8 Create Availability & Book Session
@@ -192,7 +210,7 @@ async function runE2E() {
       headers: { Authorization: `Bearer ${mentorToken}` },
       body: formData,
     })
-    const uploadData = (await uploadRes.json()) as any
+    const uploadData = (await uploadRes.json()) as { status: string; data: { _id: string } }
     assert.equal(uploadData.status, 'success')
     const fileId = uploadData.data._id
     console.log(`✔ Mentor uploaded study resource (ID: ${fileId})`)
@@ -241,7 +259,7 @@ async function runE2E() {
     // 2. ALUMNI DUAL CAPABILITY WORKFLOW
     // ──────────────────────────────────────────────────────────────────────────
     console.log('\n--- Step 11: Alumni Dual-Role Workflow ---')
-    const regAlumni = await api('/auth/register', {
+    const regAlumni = await api<{ token: string; user: { id: string } }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ name: 'Morgan Alum', email: alumniEmail, password, role: 'ALUMNI' }),
     })
@@ -273,15 +291,15 @@ async function runE2E() {
     console.log('✔ Alumni successfully sent peer request to mentor')
 
     // Verify Alumni can also be discovered as a mentor by students
-    const alumniDiscovery = await api('/mentors?search=Morgan', {}, studentToken)
-    assert.ok(alumniDiscovery.data.mentors.some((m: any) => m.userId === alumniId || m.name === 'Morgan Alum'))
+    const alumniDiscovery = await api<{ mentors: Array<{ userId?: string; name: string }> }>('/mentors?search=Morgan', {}, studentToken)
+    assert.ok(alumniDiscovery.data.mentors.some((m) => m.userId === alumniId || m.name === 'Morgan Alum'))
     console.log('✔ Alumni confirmed discoverable in Mentors directory')
 
     // ──────────────────────────────────────────────────────────────────────────
     // 3. ADMIN GOVERNANCE & MODERATION WORKFLOW
     // ──────────────────────────────────────────────────────────────────────────
     console.log('\n--- Step 12: Admin Governance & Moderation Workflow ---')
-    const regAdmin = await api('/auth/register', {
+    const regAdmin = await api<{ user: { id: string } }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify({ name: 'Admin Root', email: adminEmail, password, role: 'SENIOR' }),
     })
@@ -297,7 +315,7 @@ async function runE2E() {
     )
 
     // Re-login to get refreshed JWT containing role: 'ADMIN'
-    const adminLogin = await api('/auth/login', {
+    const adminLogin = await api<{ token: string; user: { role: string } }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email: adminEmail, password }),
     })
@@ -306,15 +324,15 @@ async function runE2E() {
     console.log('✔ Admin account authenticated with role: ADMIN')
 
     // 3.1 Fetch Admin Platform Metrics
-    const stats = await api('/admin/stats', {}, adminToken)
+    const stats = await api<{ totalUsers: number; totalPosts: number }>('/admin/stats', {}, adminToken)
     assert.equal(stats.status, 'success')
     assert.ok(stats.data.totalUsers >= 4)
     assert.ok(stats.data.totalPosts >= 1)
     console.log(`✔ Admin metrics retrieved (Total Members: ${stats.data.totalUsers}, Posts: ${stats.data.totalPosts})`)
 
     // 3.2 Search Member Directory
-    const userSearch = await api(`/admin/users?search=Alex`, {}, adminToken)
-    assert.ok(userSearch.data.users.some((u: any) => u.email === studentEmail))
+    const userSearch = await api<{ users: Array<{ email: string }> }>(`/admin/users?search=Alex`, {}, adminToken)
+    assert.ok(userSearch.data.users.some((u) => u.email === studentEmail))
     console.log('✔ Admin search located student in directory')
 
     // 3.3 Test Role Management (Promote Student to Senior)
@@ -341,8 +359,8 @@ async function runE2E() {
     console.log(`✔ Content report filed (ID: ${reportId})`)
 
     // Admin views reports
-    const reportsList = await api('/admin/reports?status=PENDING', {}, adminToken)
-    assert.ok(reportsList.data.reports.some((r: any) => String(r._id) === String(reportId)))
+    const reportsList = await api<{ reports: Array<{ _id: string }> }>('/admin/reports?status=PENDING', {}, adminToken)
+    assert.ok(reportsList.data.reports.some((r) => String(r._id) === String(reportId)))
     console.log('✔ Admin retrieved pending report from moderation queue')
 
     // Admin resolves report

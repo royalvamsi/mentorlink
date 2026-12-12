@@ -4,6 +4,9 @@ export interface MentorProfile {
   userId: string
   name: string
   role: string
+  averageRating?: number | null
+  reviewCount?: number
+  openSlotsCount?: number
   profile: {
     avatarUrl?: string
     department?: string
@@ -26,7 +29,14 @@ export interface MentorListResult {
 }
 
 export const mentorService = {
-  async getMentors(params: { search?: string; skills?: string; department?: string; page?: number }): Promise<MentorListResult> {
+  async getMentors(params: {
+    search?: string
+    skills?: string
+    department?: string
+    role?: string
+    page?: number
+    limit?: number
+  }): Promise<MentorListResult> {
     const res = await api.get<{ status: string; data: MentorListResult }>('/api/mentors', { params })
     return res.data.data
   },

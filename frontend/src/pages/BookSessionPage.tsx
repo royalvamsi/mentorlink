@@ -1,9 +1,8 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import { schedulingService, type AvailabilitySlot } from '../services/schedulingService'
 import { mentorService, type MentorProfile } from '../services/mentorService'
-import { Navbar } from '../components/Navbar'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   Calendar,
   Clock,
@@ -52,7 +51,7 @@ export default function BookSessionPage() {
       await schedulingService.bookSlot(selected._id, notes || undefined)
       navigate('/scheduling', { state: { success: 'Session booked successfully!' } })
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Booking failed')
+      setError(getApiErrorMessage(err, 'Booking failed'))
     } finally { setBooking(false) }
   }
 
@@ -66,8 +65,6 @@ export default function BookSessionPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-2xl mx-auto px-4 sm:px-6 py-8 w-full">
         {/* Back Link */}
         <button
@@ -79,7 +76,9 @@ export default function BookSessionPage() {
         </button>
 
         <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight mb-2">Book a 1-on-1 Session</h1>
-        <p className="text-xs sm:text-sm text-slate-500 mb-6">Select an available time slot that fits your schedule.</p>
+        <p className="text-xs sm:text-sm text-slate-500 mb-6">
+          Select an available time slot that fits your schedule (shown in your local timezone).
+        </p>
 
         {mentor && (
           <div className="flex items-center gap-3.5 mb-6 p-5 bg-white border border-slate-200/80 rounded-2xl shadow-xs">
@@ -116,7 +115,15 @@ export default function BookSessionPage() {
             <div className="text-center py-10 px-4 bg-white border border-slate-200/80 rounded-2xl text-slate-400 text-xs">
               <Calendar className="w-8 h-8 mx-auto text-slate-300 mb-2" />
               <p className="font-semibold text-slate-700 mb-1">No open slots available</p>
-              <p className="text-slate-400">This mentor currently has no available time slots. Check back soon or message them directly.</p>
+              <p className="text-slate-400 mb-4">This mentor currently has no available time slots. You can message them to ask about upcoming hours.</p>
+              {mentorId && (
+                <Link
+                  to={`/chat?userId=${mentorId}`}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold transition"
+                >
+                  Message Mentor
+                </Link>
+              )}
             </div>
           ) : (
             <div className="space-y-2.5">

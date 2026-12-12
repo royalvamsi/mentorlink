@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { searchService, type SearchResult, type SearchType } from '../services/searchService'
-import { Navbar } from '../components/Navbar'
 import {
   Search,
   Users,
@@ -126,8 +125,6 @@ export default function SearchPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex items-center gap-2 mb-1">
           <span className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600">

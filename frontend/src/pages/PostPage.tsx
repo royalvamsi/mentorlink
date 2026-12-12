@@ -1,9 +1,10 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import { useState, useEffect, useCallback, type FormEvent } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import { forumService, type Post, type Comment } from '../services/forumService'
-import { Navbar } from '../components/Navbar'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
+import { ConfirmDialog } from '../components/ui/ConfirmDialog'
+import { ReportModal } from '../components/ui/ReportModal'
 import {
   MessageSquare,
   ThumbsUp,
@@ -14,7 +15,8 @@ import {
   Reply,
   Send,
   ShieldCheck,
-  AlertCircle
+  AlertCircle,
+  Flag
 } from 'lucide-react'
 
 function fmt(d: string) {
@@ -43,8 +45,10 @@ export default function PostPage() {
   const [replyTo, setReplyTo] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [commentError, setCommentError] = useState('')
+  const [confirmDeletePost, setConfirmDeletePost] = useState(false)
+  const [reportTarget, setReportTarget] = useState<{ type: 'POST' | 'COMMENT'; id: string; label: string } | null>(null)
 
-  async function load() {
+  const load = useCallback(async () => {
     if (!id) return
     try {
       const [p, c] = await Promise.all([forumService.getPost(id), forumService.getComments(id)])
@@ -55,17 +59,33 @@ export default function PostPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [id])
 
   useEffect(() => {
-    load()
-  }, [id])
+    void load()
+  }, [load])
 
   async function handleUpvote() {
     if (!post) return
     try {
       await forumService.upvote(post._id)
       await load()
+    } catch { /* ignore */ }
+  }
+
+  async function handlePinToggle() {
+    if (!post) return
+    try {
+      const updated = await forumService.pinPost(post._id)
+      setPost(updated)
+    } catch { /* ignore */ }
+  }
+
+  async function handleLockToggle() {
+    if (!post) return
+    try {
+      const updated = await forumService.lockPost(post._id)
+      setPost(updated)
     } catch { /* ignore */ }
   }
 
@@ -81,18 +101,20 @@ export default function PostPage() {
       const updated = await forumService.getComments(id)
       setComments(updated)
     } catch (err) {
-      if (axios.isAxiosError(err)) setCommentError(err.response?.data?.message ?? 'Failed to submit comment')
+      setCommentError(getApiErrorMessage(err, 'Failed to submit comment'))
     } finally {
       setSubmitting(false)
     }
   }
 
-  async function handleDeletePost() {
-    if (!id || !confirm('Are you sure you want to delete this discussion post?')) return
+  async function confirmPostDeletion() {
+    if (!id) return
     try {
       await forumService.deletePost(id)
       navigate('/forum')
-    } catch { /* ignore */ }
+    } catch {
+      setConfirmDeletePost(false)
+    }
   }
 
   async function handleDeleteComment(commentId: string) {
@@ -113,7 +135,6 @@ export default function PostPage() {
   if (error || !post) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col">
-        <Navbar />
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="text-center bg-white border border-slate-200 rounded-3xl p-8 max-w-sm w-full shadow-xs">
             <p className="text-slate-600 mb-4 text-sm">{error || 'Post not found.'}</p>
@@ -136,8 +157,6 @@ export default function PostPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 w-full">
         {/* Back Button */}
         <button
@@ -197,10 +216,49 @@ export default function PostPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {user?.role === 'ADMIN' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handlePinToggle}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                      post.pinned
+                        ? 'bg-amber-100 border-amber-300 text-amber-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-amber-50'
+                    }`}
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                    <span>{post.pinned ? 'Unpin' : 'Pin'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLockToggle}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                      post.locked
+                        ? 'bg-slate-200 border-slate-300 text-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>{post.locked ? 'Unlock' : 'Lock'}</span>
+                  </button>
+                </>
+              )}
+              {!isAuthor && (
+                <button
+                  type="button"
+                  onClick={() => setReportTarget({ type: 'POST', id: post._id, label: post.title })}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-600 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 transition"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>Report</span>
+                </button>
+              )}
               {(isAuthor || user?.role === 'ADMIN') && (
                 <button
-                  onClick={handleDeletePost}
+                  type="button"
+                  onClick={() => setConfirmDeletePost(true)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 transition"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -208,6 +266,7 @@ export default function PostPage() {
                 </button>
               )}
               <button
+                type="button"
                 onClick={handleUpvote}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${
                   hasUpvoted
@@ -296,9 +355,10 @@ export default function PostPage() {
                       </div>
                     </div>
 
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 items-center">
                       {!post.locked && (
                         <button
+                          type="button"
                           onClick={() => setReplyTo(comment._id)}
                           className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-indigo-600 transition"
                         >
@@ -306,11 +366,30 @@ export default function PostPage() {
                           <span>Reply</span>
                         </button>
                       )}
-                      {comment.authorId?._id === user?.id && (
+                      {comment.authorId?._id !== user?.id && (
                         <button
+                          type="button"
+                          onClick={() =>
+                            setReportTarget({
+                              type: 'COMMENT',
+                              id: comment._id,
+                              label: `${comment.authorId?.name ?? 'User'}'s comment`,
+                            })
+                          }
+                          className="p-1 text-slate-400 hover:text-rose-600 transition"
+                          title="Report comment"
+                          aria-label="Report comment"
+                        >
+                          <Flag className="w-3 h-3" />
+                        </button>
+                      )}
+                      {(comment.authorId?._id === user?.id || user?.role === 'ADMIN') && (
+                        <button
+                          type="button"
                           onClick={() => handleDeleteComment(comment._id)}
                           className="p-1 text-slate-400 hover:text-rose-600 transition"
                           title="Delete comment"
+                          aria-label="Delete comment"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -352,6 +431,26 @@ export default function PostPage() {
           )}
         </section>
       </main>
+
+      <ConfirmDialog
+        open={confirmDeletePost}
+        title="Delete Discussion Post"
+        message="Are you sure you want to delete this discussion post and all associated comments?"
+        confirmLabel="Delete Post"
+        variant="danger"
+        onConfirm={confirmPostDeletion}
+        onCancel={() => setConfirmDeletePost(false)}
+      />
+
+      {reportTarget && (
+        <ReportModal
+          open={Boolean(reportTarget)}
+          onClose={() => setReportTarget(null)}
+          targetType={reportTarget.type}
+          targetId={reportTarget.id}
+          targetLabel={reportTarget.label}
+        />
+      )}
     </div>
   )
 }

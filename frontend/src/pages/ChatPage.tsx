@@ -1,18 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
-import { useSocket } from '../context/SocketContext'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../hooks/useAuth'
+import { useSocket } from '../hooks/useSocket'
+import { api } from '../services/authService'
+import { getApiErrorMessage } from '../utils/errors'
 import { chatService, type Conversation, type Message } from '../services/chatService'
-import { Navbar } from '../components/Navbar'
-import {
-  Send,
-  MessageSquare,
-  Calendar,
-  Sparkles,
-  ChevronLeft,
-  ShieldCheck,
-  AlertCircle
-} from 'lucide-react'
+import { MessageSquare, AlertCircle } from 'lucide-react'
+import { ChatConversationList } from '../components/chat/ChatConversationList'
+import { ChatHeader } from '../components/chat/ChatHeader'
+import { ChatMessageArea } from '../components/chat/ChatMessageArea'
+import { ChatInput } from '../components/chat/ChatInput'
 
 export default function ChatPage() {
   const { user } = useAuth()
@@ -31,10 +28,14 @@ export default function ChatPage() {
   const [loadingConvs, setLoadingConvs] = useState(true)
   const [loadingMsgs, setLoadingMsgs] = useState(false)
   const [sendingMsg, setSendingMsg] = useState(false)
+  const [uploadingFile, setUploadingFile] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
 
   const activeConvRef = useRef<Conversation | null>(null)
   activeConvRef.current = activeConv
+
+  const messagesRef = useRef<Message[]>([])
+  messagesRef.current = messages
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -124,29 +125,42 @@ export default function ChatPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, typingUser])
 
-  // ─── Stable Socket Event Listeners ──────────────────────────────────────────
+  // ─── Stable Socket Event Listeners & Reconnect Recovery ───────────────────
   useEffect(() => {
     if (!socket) return
+
+    const mergeIncomingMessage = (incoming: Message) => {
+      setMessages((prev) => {
+        const idx = prev.findIndex(
+          (m) =>
+            m._id === incoming._id ||
+            (incoming.clientMessageId && m.clientMessageId === incoming.clientMessageId)
+        )
+        if (idx >= 0) {
+          const updated = [...prev]
+          updated[idx] = { ...incoming, deliveryStatus: 'sent' }
+          return updated
+        }
+        return [...prev, { ...incoming, deliveryStatus: 'sent' }]
+      })
+    }
 
     const handleReceiveMessage = (msg: Message) => {
       const currentActive = activeConvRef.current
 
       if (currentActive && msg.conversationId === currentActive._id) {
-        setMessages((prev) => {
-          if (prev.some((m) => m._id === msg._id)) return prev
-          return [...prev, msg]
-        })
-        chatService.markRead(currentActive._id).catch(() => {})
-        socket.emit('mark_read', currentActive._id)
+        mergeIncomingMessage(msg)
+        if (typeof msg.senderId === 'object' ? msg.senderId._id !== user?.id : msg.senderId !== user?.id) {
+          chatService.markRead(currentActive._id).catch(() => {})
+          socket.emit('mark_read', currentActive._id)
+        }
       } else {
-        // Increment unread count for other conversations
         setUnreadCounts((prev) => ({
           ...prev,
           [msg.conversationId]: (prev[msg.conversationId] || 0) + 1,
         }))
       }
 
-      // Update last message in conversation list
       setConversations((prev) =>
         prev.map((c) =>
           c._id === msg.conversationId
@@ -154,6 +168,32 @@ export default function ChatPage() {
             : c
         )
       )
+    }
+
+    const handleReconnectSync = () => {
+      const currentActive = activeConvRef.current
+      if (!currentActive) return
+      socket.emit('join_conversation', currentActive._id)
+      const persisted = messagesRef.current.filter((m) => m.deliveryStatus !== 'failed' && !m._id.startsWith('temp_'))
+      const latestMsg = persisted.length > 0 ? persisted[persisted.length - 1] : undefined
+      const latestTimestamp = latestMsg?.createdAt
+      const latestMsgId = latestMsg?._id
+      chatService
+        .getMessages(currentActive._id, 1, 100, latestTimestamp, latestMsgId)
+        .then((missed) => {
+          for (const msg of missed) {
+            mergeIncomingMessage(msg)
+          }
+          if (missed.length > 0) {
+            chatService.markRead(currentActive._id).catch(() => {})
+            socket.emit('mark_read', currentActive._id)
+          }
+        })
+        .catch(() => {})
+    }
+
+    const handleSocketError = (payload?: { message?: string }) => {
+      if (payload?.message) setErrorBanner(payload.message)
     }
 
     const handleUserTyping = (data: { userId: string; conversationId: string }) => {
@@ -183,20 +223,69 @@ export default function ChatPage() {
       }
     }
 
+    socket.on('connect', handleReconnectSync)
     socket.on('receive_message', handleReceiveMessage)
     socket.on('user_typing', handleUserTyping)
     socket.on('user_stop_typing', handleUserStopTyping)
     socket.on('messages_read', handleMessagesRead)
+    socket.on('error', handleSocketError)
 
     return () => {
+      socket.off('connect', handleReconnectSync)
       socket.off('receive_message', handleReceiveMessage)
       socket.off('user_typing', handleUserTyping)
       socket.off('user_stop_typing', handleUserStopTyping)
       socket.off('messages_read', handleMessagesRead)
+      socket.off('error', handleSocketError)
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current)
     }
   }, [socket, user?.id])
 
-  // ─── Input & Typing Handlers ────────────────────────────────────────────────
+  // ─── Input & Reliable Delivery Handlers ───────────────────────────────────
+  function createClientMessageId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    return `msg_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  }
+
+  function dispatchWithAck(conversationId: string, content: string, clientMessageId: string) {
+    if (!socket || !socket.connected) {
+      setMessages((prev) =>
+        prev.map((m) => (m.clientMessageId === clientMessageId ? { ...m, deliveryStatus: 'failed' } : m))
+      )
+      setErrorBanner('Not connected to chat. Message marked failed — retry when online.')
+      return
+    }
+
+    socket
+      .timeout(8000)
+      .emit(
+        'send_message',
+        { conversationId, content, clientMessageId },
+        (err: Error | null, ack?: { ok: boolean; message?: Message; error?: string }) => {
+          if (err || !ack?.ok) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.clientMessageId === clientMessageId ? { ...m, deliveryStatus: 'failed' } : m
+              )
+            )
+            if (ack?.error) setErrorBanner(ack.error)
+            return
+          }
+          if (ack.message) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.clientMessageId === clientMessageId
+                  ? { ...ack.message!, deliveryStatus: 'sent' }
+                  : m
+              )
+            )
+          }
+        }
+      )
+  }
+
   function handleInputChange(value: string) {
     setInput(value)
     if (activeConv && socket && isConnected) {
@@ -211,18 +300,73 @@ export default function ChatPage() {
   async function handleSendMessage(e?: React.FormEvent) {
     if (e) e.preventDefault()
     const content = input.trim()
-    if (!content || !activeConv || !socket || sendingMsg) return
+    if (!content || !activeConv || !socket || sendingMsg || !user?.id) return
+
+    const clientMessageId = createClientMessageId()
+    const optimisticMsg: Message = {
+      _id: `temp_${clientMessageId}`,
+      clientMessageId,
+      conversationId: activeConv._id,
+      senderId: user.id,
+      content,
+      readBy: [user.id],
+      createdAt: new Date().toISOString(),
+      deliveryStatus: 'sending',
+    }
 
     setSendingMsg(true)
+    setMessages((prev) => [...prev, optimisticMsg])
+    setInput('')
     try {
-      socket.emit('send_message', { conversationId: activeConv._id, content })
       socket.emit('stop_typing', activeConv._id)
-      setInput('')
-    } catch {
-      setErrorBanner('Failed to send message.')
+      dispatchWithAck(activeConv._id, content, clientMessageId)
     } finally {
       setSendingMsg(false)
     }
+  }
+
+  async function handleAttachFile(file: File) {
+    if (!activeConv || !socket || !user?.id) return
+    setUploadingFile(true)
+    setErrorBanner(null)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('category', 'RESOURCE')
+      formData.append('conversationId', activeConv._id)
+      await api.post('/api/files/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+
+      const shareText = `Shared file: ${file.name} (available in Resource Library)`
+      const clientMessageId = createClientMessageId()
+      const optimisticMsg: Message = {
+        _id: `temp_${clientMessageId}`,
+        clientMessageId,
+        conversationId: activeConv._id,
+        senderId: user.id,
+        content: shareText,
+        readBy: [user.id],
+        createdAt: new Date().toISOString(),
+        deliveryStatus: 'sending',
+      }
+      setMessages((prev) => [...prev, optimisticMsg])
+      dispatchWithAck(activeConv._id, shareText, clientMessageId)
+    } catch (err) {
+      setErrorBanner(getApiErrorMessage(err, 'Failed to upload file attachment'))
+    } finally {
+      setUploadingFile(false)
+    }
+  }
+
+  function handleRetryMessage(failedMsg: Message) {
+    const cid = failedMsg.clientMessageId || createClientMessageId()
+    setMessages((prev) =>
+      prev.map((m) =>
+        m === failedMsg ? { ...m, clientMessageId: cid, deliveryStatus: 'sending' } : m
+      )
+    )
+    dispatchWithAck(failedMsg.conversationId, failedMsg.content, cid)
   }
 
   function getOtherParticipant(conv: Conversation) {
@@ -233,109 +377,33 @@ export default function ChatPage() {
   const activeIsOnline = activeOther ? isUserOnline(activeOther._id) : false
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
+    <div className="bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white h-[calc(100dvh-4rem)] md:h-[calc(100dvh-6.75rem)] min-h-0 md:min-h-[400px]">
       {/* Error Banner */}
       {errorBanner && (
-        <div className="bg-rose-50 border-b border-rose-200 px-6 py-2 flex items-center justify-between text-xs text-rose-700">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-rose-500" />
-            <span>{errorBanner}</span>
+        <div role="alert" className="bg-rose-50 border-b border-rose-200 px-4 sm:px-6 py-2 flex items-center justify-between text-xs text-rose-700 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+            <span className="truncate">{errorBanner}</span>
           </div>
-          <button onClick={() => setErrorBanner(null)} className="hover:text-rose-900 ml-4 font-bold">×</button>
+          <button type="button" onClick={() => setErrorBanner(null)} className="hover:text-rose-900 ml-4 font-bold shrink-0">×</button>
         </div>
       )}
 
       {/* Main Container */}
-      <div className="flex flex-1 overflow-hidden" style={{ height: 'calc(100vh - 105px)' }}>
-        {/* Conversation List Sidebar */}
-        <aside className={`w-full md:w-80 border-r border-slate-200 bg-white flex flex-col shrink-0 ${activeConv ? 'hidden md:flex' : 'flex'}`}>
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-            <div className="flex items-center gap-2">
-              <h2 className="font-bold text-slate-900 text-sm">Direct Messages</h2>
-              <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-400'}`} title={isConnected ? 'Connected' : 'Reconnecting...'} />
-            </div>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-bold border border-indigo-100">
-              {conversations.length}
-            </span>
-          </div>
-
-          <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
-            {loadingConvs ? (
-              <div className="p-6 space-y-4">
-                {[...Array(4)].map((_, i) => (
-                  <div key={i} className="flex items-center gap-3 animate-pulse">
-                    <div className="w-10 h-10 rounded-xl bg-slate-200 shrink-0" />
-                    <div className="flex-1 space-y-2">
-                      <div className="h-3.5 bg-slate-200 rounded w-1/2" />
-                      <div className="h-2.5 bg-slate-100 rounded w-3/4" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : conversations.length === 0 ? (
-              <div className="p-8 text-center text-slate-400 text-xs">
-                <MessageSquare className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                <p className="font-semibold text-slate-700 mb-1">No conversations yet</p>
-                <p className="text-slate-400">Accepted mentorship requests will automatically appear here.</p>
-              </div>
-            ) : (
-              conversations.map((conv) => {
-                const other = getOtherParticipant(conv)
-                const isActive = activeConv?._id === conv._id
-                const isOnline = other ? isUserOnline(other._id) : false
-                const unread = unreadCounts[conv._id] || 0
-
-                return (
-                  <button
-                    key={conv._id}
-                    onClick={() => setActiveConv(conv)}
-                    className={`w-full flex items-center gap-3.5 px-4 py-3.5 hover:bg-slate-50 transition text-left relative ${
-                      isActive ? 'bg-indigo-50/60 border-l-3 border-indigo-600' : ''
-                    }`}
-                  >
-                    <div className="relative shrink-0">
-                      <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center font-bold text-white text-sm shadow-xs">
-                        {other?.name?.[0]?.toUpperCase() ?? '?'}
-                      </div>
-                      <span
-                        className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
-                          isOnline ? 'bg-emerald-500' : 'bg-slate-300'
-                        }`}
-                        title={isOnline ? 'Online' : 'Offline'}
-                      />
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-0.5">
-                        <span className="font-bold text-slate-900 text-xs sm:text-sm truncate">{other?.name ?? 'User'}</span>
-                        {conv.lastMessageAt && (
-                          <span className="text-[10px] text-slate-400 shrink-0 ml-1 font-medium">
-                            {new Date(conv.lastMessageAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center justify-between gap-1">
-                        <p className="text-xs text-slate-500 truncate max-w-[150px]">
-                          {conv.lastMessage ?? 'Started a conversation'}
-                        </p>
-                        {unread > 0 && (
-                          <span className="shrink-0 px-1.5 py-0.2 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">
-                            {unread}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                )
-              })
-            )}
-          </div>
-        </aside>
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <ChatConversationList
+          conversations={conversations}
+          activeConv={activeConv}
+          loadingConvs={loadingConvs}
+          isConnected={isConnected}
+          unreadCounts={unreadCounts}
+          onSelectConversation={setActiveConv}
+          getOtherParticipant={getOtherParticipant}
+          isUserOnline={isUserOnline}
+        />
 
         {/* Chat Message Window */}
-        <main className={`flex-1 flex flex-col bg-slate-50 ${!activeConv ? 'hidden md:flex' : 'flex'}`}>
+        <main className={`flex-1 min-w-0 min-h-0 flex flex-col bg-slate-50 ${!activeConv ? 'hidden md:flex' : 'flex'}`}>
           {!activeConv || !activeOther ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
               <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-indigo-600 mb-4 shadow-xs">
@@ -348,143 +416,31 @@ export default function ChatPage() {
             </div>
           ) : (
             <>
-              {/* Chat View Header */}
-              <div className="px-4 sm:px-6 py-3 border-b border-slate-200/80 bg-white flex items-center justify-between shadow-xs">
-                <div className="flex items-center gap-2 sm:gap-3">
-                  <button
-                    onClick={() => setActiveConv(null)}
-                    className="md:hidden p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 border border-slate-200"
-                    aria-label="Back to conversations"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <div className="relative shrink-0">
-                    <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center font-bold text-white text-sm shadow-xs">
-                      {activeOther.name[0]?.toUpperCase()}
-                    </div>
-                    <span
-                      className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white ${
-                        activeIsOnline ? 'bg-emerald-500' : 'bg-slate-300'
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-slate-900 text-sm leading-tight">{activeOther.name}</span>
-                      <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-                    </div>
-                    <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
-                      <span className="px-1.5 py-0.2 rounded bg-slate-100 text-[10px] uppercase font-bold tracking-wider text-slate-600">
-                        {activeOther.role}
-                      </span>
-                      <span>·</span>
-                      <span className={activeIsOnline ? 'text-emerald-600 font-semibold' : 'text-slate-400'}>
-                        {activeIsOnline ? 'Active now' : 'Offline'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+              <ChatHeader
+                activeOther={activeOther}
+                activeIsOnline={activeIsOnline}
+                onBack={() => setActiveConv(null)}
+              />
 
-                <div className="flex items-center gap-2">
-                  <Link
-                    to={`/scheduling`}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-700 hover:bg-teal-100 text-xs font-semibold transition"
-                  >
-                    <Calendar className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Schedule Session</span>
-                  </Link>
-                  <Link
-                    to={`/profile`}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
-                  >
-                    Profile
-                  </Link>
-                </div>
-              </div>
+              <ChatMessageArea
+                messages={messages}
+                loadingMsgs={loadingMsgs}
+                currentUserId={user?.id}
+                otherUserId={activeOther._id}
+                typingUserName={typingUser ? activeOther.name : null}
+                messagesEndRef={messagesEndRef}
+                onRetryMessage={handleRetryMessage}
+              />
 
-              {/* Message List */}
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
-                {loadingMsgs ? (
-                  <div className="flex flex-col items-center justify-center h-full space-y-2">
-                    <div className="w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-                    <p className="text-xs text-slate-400">Loading messages...</p>
-                  </div>
-                ) : messages.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center h-full text-center py-12 text-slate-400">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-2">
-                      <Sparkles className="w-6 h-6" />
-                    </div>
-                    <p className="text-xs font-bold text-slate-700 mb-1">Start the conversation</p>
-                    <p className="text-[11px] text-slate-400">Say hello and introduce your goals or questions!</p>
-                  </div>
-                ) : (
-                  messages.map((msg) => {
-                    const sender = typeof msg.senderId === 'object' ? msg.senderId : null
-                    const isMe = (sender?._id ?? msg.senderId) === user?.id
-                    const isReadByOther = msg.readBy.some((id) => id === activeOther._id)
-
-                    return (
-                      <div key={msg._id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                        <div
-                          className={`max-w-md md:max-w-lg px-4 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed shadow-xs break-words ${
-                            isMe
-                              ? 'bg-indigo-600 text-white rounded-br-xs'
-                              : 'bg-white text-slate-800 border border-slate-200/80 rounded-bl-xs'
-                          }`}
-                        >
-                          <p>{msg.content}</p>
-                        </div>
-                        <div className="flex items-center gap-1.5 mt-1 px-1 text-[10px] text-slate-400 font-medium">
-                          <span>
-                            {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                          </span>
-                          {isMe && (
-                            <span className={isReadByOther ? 'text-indigo-600' : 'text-slate-400'}>
-                              {isReadByOther ? '✓✓ Read' : '✓ Sent'}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })
-                )}
-
-                {/* Typing Indicator */}
-                {typingUser && (
-                  <div className="flex items-center gap-2 text-xs text-indigo-600 pl-1 pt-1 animate-pulse">
-                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-ping" />
-                    <span className="font-semibold">{activeOther.name} is typing...</span>
-                  </div>
-                )}
-
-                <div ref={messagesEndRef} />
-              </div>
-
-              {/* Message Composer */}
-              <div className="p-4 border-t border-slate-200 bg-white">
-                <form onSubmit={handleSendMessage} className="flex items-center gap-2 sm:gap-3">
-                  <input
-                    type="text"
-                    value={input}
-                    onChange={(e) => handleInputChange(e.target.value)}
-                    placeholder={isConnected ? 'Type your message...' : 'Reconnecting to chat...'}
-                    disabled={!isConnected}
-                    className="flex-1 px-4 py-2.5 rounded-full bg-slate-100 border border-slate-200 text-slate-900 text-xs sm:text-sm placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition disabled:opacity-50"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!input.trim() || !isConnected || sendingMsg}
-                    className="p-2.5 rounded-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white transition shadow-sm flex items-center justify-center shrink-0"
-                    aria-label="Send message"
-                  >
-                    {sendingMsg ? (
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    ) : (
-                      <Send className="w-4 h-4" />
-                    )}
-                  </button>
-                </form>
-              </div>
+              <ChatInput
+                input={input}
+                onChange={handleInputChange}
+                onSubmit={handleSendMessage}
+                isConnected={isConnected}
+                sendingMsg={sendingMsg}
+                onAttachFile={(f) => void handleAttachFile(f)}
+                uploadingFile={uploadingFile}
+              />
             </>
           )}
         </main>

@@ -1,0 +1,52 @@
+services:
+  - type: web
+    name: mentorlink-api
+    runtime: node
+    rootDir: backend
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ENABLE_API_DOCS
+        value: "false"
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: EMAIL_FROM
+        value: "MentorLink <noreply@mentorlink.edu>"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: STORAGE_BUCKET
+        sync: false
+      - key: STORAGE_REGION
+        value: auto
+      - key: STORAGE_ENDPOINT
+        sync: false
+      - key: STORAGE_FORCE_PATH_STYLE
+        value: "false"
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: STORAGE_REDIRECT_SIGNED_URLS
+        value: "false"
+      - key: MALWARE_SCANNER_VERIFIED
+        value: "false"
+      - key: ALLOW_UNSCANNED_PUBLIC_UPLOADS
+        value: "false"
+      - key: COOKIE_ONLY_AUTH
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: none
+      - key: UV_THREADPOOL_SIZE
+        value: "8"

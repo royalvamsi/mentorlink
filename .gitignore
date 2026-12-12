@@ -43,3 +43,5 @@ coverage/
 # ─── User Uploads ───────────────────────────────────────────────
 backend/uploads/
 uploads/
+
+/backend/.env.staging

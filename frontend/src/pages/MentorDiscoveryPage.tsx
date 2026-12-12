@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { mentorService, type MentorProfile } from '../services/mentorService'
 import { MentorCard } from '../components/MentorCard'
-import { Navbar } from '../components/Navbar'
 import { Search, RotateCcw, Compass, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react'
 
 const POPULAR_SKILLS = ['React', 'Python', 'Machine Learning', 'System Design', 'Data Science', 'Product Management', 'DevOps']
@@ -16,28 +15,29 @@ export default function MentorDiscoveryPage() {
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [total, setTotal] = useState(0)
+  const [error, setError] = useState<string | null>(null)
 
   const fetchMentors = useCallback(async (p = 1) => {
     setLoading(true)
+    setError(null)
     try {
       const result = await mentorService.getMentors({
         search: search || undefined,
         skills: skillFilter || undefined,
         department: deptFilter || undefined,
+        role: roleFilter !== 'ALL' ? roleFilter : undefined,
         page: p,
       })
-      
-      let filtered = result.mentors
-      if (roleFilter !== 'ALL') {
-        filtered = filtered.filter(m => m.role === roleFilter)
-      }
 
-      setMentors(filtered)
+      setMentors(result.mentors)
       setTotalPages(result.totalPages)
       setTotal(result.total)
-      setPage(p)
+      setPage(result.page ?? p)
     } catch {
       setMentors([])
+      setTotal(0)
+      setTotalPages(1)
+      setError('Failed to load mentors. Please try again.')
     } finally {
       setLoading(false)
     }
@@ -70,8 +70,6 @@ export default function MentorDiscoveryPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       {/* Header & Filter Controls */}
       <section className="bg-white border-b border-slate-200/80 px-4 sm:px-6 py-8">
         <div className="max-w-6xl mx-auto">
@@ -190,6 +188,19 @@ export default function MentorDiscoveryPage() {
             {loading ? 'Finding mentors...' : `${total} mentor${total !== 1 ? 's' : ''} available`}
           </p>
         </div>
+
+        {error && (
+          <div className="mb-6 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-between">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => fetchMentors(page)}
+              className="underline font-bold hover:text-rose-900 ml-3"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

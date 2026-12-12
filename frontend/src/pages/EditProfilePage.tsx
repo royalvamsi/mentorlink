@@ -1,8 +1,8 @@
 import { useState, useEffect, type FormEvent } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { profileService, type ProfileData } from '../services/profileService'
-import { Navbar } from '../components/Navbar'
-import axios from 'axios'
+import { getSafeExternalUrl } from '../utils/safeUrl'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   ChevronLeft,
   User,
@@ -88,14 +88,23 @@ export default function EditProfilePage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    setSaving(true)
     setError('')
+
+    if (form.linkedIn?.trim() && !getSafeExternalUrl(form.linkedIn)) {
+      setError('LinkedIn URL must start with http:// or https://')
+      return
+    }
+    if (form.github?.trim() && !getSafeExternalUrl(form.github)) {
+      setError('GitHub URL must start with http:// or https://')
+      return
+    }
+
+    setSaving(true)
     try {
       await profileService.updateMyProfile(form)
       navigate('/profile')
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed to save profile.')
-      else setError('An unexpected error occurred.')
+      setError(getApiErrorMessage(err, 'Failed to save profile.'))
     } finally {
       setSaving(false)
     }
@@ -111,8 +120,6 @@ export default function EditProfilePage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-2xl mx-auto px-4 sm:px-6 py-8 w-full">
         {/* Back Link */}
         <button

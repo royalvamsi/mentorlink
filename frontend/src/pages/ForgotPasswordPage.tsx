@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import axios from 'axios'
 import { authService } from '../services/authService'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   Sparkles,
   Mail,
@@ -37,11 +37,7 @@ export default function ForgotPasswordPage() {
         resetUrl: res.data?.resetUrl,
       })
     } catch (err) {
-      if (axios.isAxiosError(err)) {
-        setError(err.response?.data?.message ?? 'Failed to process request. Please try again.')
-      } else {
-        setError('An unexpected error occurred.')
-      }
+      setError(getApiErrorMessage(err, 'Failed to process request. Please try again.'))
     } finally {
       setLoading(false)
     }

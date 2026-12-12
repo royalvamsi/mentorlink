@@ -1,5 +1,5 @@
 import { Schema, model, Document } from 'mongoose'
-import bcrypt from 'bcryptjs'
+import { hashPassword, comparePassword } from '../utils/passwordHash'
 import { UserRole, USER_ROLES } from '../types/auth.types'
 
 // ─── Document Interface ───────────────────────────────────────────────────────
@@ -9,6 +9,14 @@ export interface IUser extends Document {
   email: string
   password: string
   role: UserRole
+  /** When false the account is suspended — all authenticated requests will be rejected. */
+  isActive: boolean
+  /**
+   * Monotonically increasing counter embedded in every JWT.
+   * Incrementing this field instantly invalidates all previously issued tokens
+   * (role changes, account suspension) without needing a server-side blocklist.
+   */
+  tokenVersion: number
   passwordResetToken?: string
   passwordResetExpires?: Date
   createdAt: Date
@@ -63,6 +71,17 @@ const userSchema = new Schema<IUser>(
       },
       required: [true, 'Role is required'],
     },
+
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+
+    tokenVersion: {
+      type: Number,
+      default: 0,
+      select: false, // never returned in API responses
+    },
   },
   {
     timestamps: true, // adds createdAt and updatedAt automatically
@@ -75,8 +94,7 @@ userSchema.pre<IUser>('save', async function () {
   // Only hash when the password field is new or modified
   if (!this.isModified('password')) return
 
-  const SALT_ROUNDS = 12
-  this.password = await bcrypt.hash(this.password, SALT_ROUNDS)
+  this.password = await hashPassword(this.password)
 })
 
 // ─── Instance Method: Compare Password ───────────────────────────────────────
@@ -84,13 +102,14 @@ userSchema.pre<IUser>('save', async function () {
 userSchema.methods.comparePassword = function (
   candidate: string
 ): Promise<boolean> {
-  return bcrypt.compare(candidate, this.password)
+  return comparePassword(candidate, this.password)
 }
 
 // ─── Indexes ─────────────────────────────────────────────────────────────────
 
 // email is already indexed by `unique: true`
-// Add further indexes here when querying by other fields becomes frequent
+// Compound index for role-based queries, discovery, and matching
+userSchema.index({ role: 1, isActive: 1 })
 
 // ─── Model ───────────────────────────────────────────────────────────────────
 

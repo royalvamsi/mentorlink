@@ -15,14 +15,14 @@ import {
 const router = Router()
 router.use(verifyToken)
 
-// Availability (mentors & admins only)
-router.post('/availability', authorizeRoles('SENIOR', 'ALUMNI', 'ADMIN'), addAvailability)
+// Availability (mentors only: SENIOR/ALUMNI)
+router.post('/availability', authorizeRoles('SENIOR', 'ALUMNI'), addAvailability)
 router.get('/availability/:mentorId', listAvailability)
-router.put('/availability/:id', authorizeRoles('SENIOR', 'ALUMNI', 'ADMIN'), editAvailability)
-router.delete('/availability/:id', authorizeRoles('SENIOR', 'ALUMNI', 'ADMIN'), removeAvailability)
+router.put('/availability/:id', authorizeRoles('SENIOR', 'ALUMNI'), editAvailability)
+router.delete('/availability/:id', authorizeRoles('SENIOR', 'ALUMNI'), removeAvailability)
 
 // Bookings
-router.post('/bookings', bookSlot)
+router.post('/bookings', authorizeRoles('JUNIOR', 'SENIOR', 'ALUMNI'), bookSlot)
 router.get('/bookings', listBookings)
 router.get('/bookings/:id', getBooking)
 router.patch('/bookings/:id', patchBooking)

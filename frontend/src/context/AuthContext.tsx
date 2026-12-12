@@ -1,19 +1,19 @@
 import {
-  createContext,
-  useContext,
   useEffect,
   useReducer,
   useCallback,
+  useRef,
   type ReactNode,
 } from 'react'
-import { authService } from '../services/authService'
+import { authService, setClientSessionActive } from '../services/authService'
+import { AuthContext, type LogoutOptions } from './authContextObject'
 import type { AuthState, LoginData, RegisterData, User } from '../types/auth'
 
 // ─── State & Actions ──────────────────────────────────────────────────────────
 
 type Action =
   | { type: 'SET_LOADING'; payload: boolean }
-  | { type: 'SET_USER'; payload: { user: User; token: string } }
+  | { type: 'SET_USER'; payload: { user: User } }
   | { type: 'CLEAR_USER' }
 
 function reducer(state: AuthState, action: Action): AuthState {
@@ -24,7 +24,7 @@ function reducer(state: AuthState, action: Action): AuthState {
       return {
         ...state,
         user: action.payload.user,
-        token: action.payload.token,
+        token: null,
         isAuthenticated: true,
         isLoading: false,
       }
@@ -37,58 +37,80 @@ function reducer(state: AuthState, action: Action): AuthState {
 
 const initialState: AuthState = {
   user: null,
-  token: localStorage.getItem('ml_token'),
+  token: null,
   isLoading: true,
   isAuthenticated: false,
 }
-
-// ─── Context ──────────────────────────────────────────────────────────────────
-
-interface AuthContextValue extends AuthState {
-  login: (data: LoginData) => Promise<void>
-  register: (data: RegisterData) => Promise<void>
-  logout: () => void
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null)
 
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState)
+  const isLoggingOutRef = useRef(false)
 
-  // Hydrate auth state from stored token on mount
+  // Listen for 401 unauthorized events from API interceptor without full-page reload
   useEffect(() => {
-    const token = localStorage.getItem('ml_token')
-    if (!token) {
+    const handleUnauthorized = () => {
+      setClientSessionActive(false)
       dispatch({ type: 'CLEAR_USER' })
-      return
     }
+    window.addEventListener('ml:unauthorized', handleUnauthorized)
+    return () => window.removeEventListener('ml:unauthorized', handleUnauthorized)
+  }, [])
+
+  // Hydrate auth state strictly from HttpOnly server session cookie (zero localStorage JWT)
+  useEffect(() => {
+    try {
+      localStorage.removeItem('ml_token')
+    } catch {
+      // Ignore storage availability errors
+    }
+
     authService
-      .getMe()
-      .then((user) => dispatch({ type: 'SET_USER', payload: { user, token } }))
+      .getSession()
+      .then((session) => {
+        if (session.authenticated && session.user) {
+          dispatch({ type: 'SET_USER', payload: { user: session.user } })
+        } else {
+          dispatch({ type: 'CLEAR_USER' })
+        }
+      })
       .catch(() => {
-        localStorage.removeItem('ml_token')
+        setClientSessionActive(false)
         dispatch({ type: 'CLEAR_USER' })
       })
   }, [])
 
   const login = useCallback(async (data: LoginData) => {
+    isLoggingOutRef.current = false
     const result = await authService.login(data)
-    localStorage.setItem('ml_token', result.token)
-    dispatch({ type: 'SET_USER', payload: { user: result.user, token: result.token } })
+    dispatch({ type: 'SET_USER', payload: { user: result.user } })
   }, [])
 
   const register = useCallback(async (data: RegisterData) => {
+    isLoggingOutRef.current = false
     const result = await authService.register(data)
-    localStorage.setItem('ml_token', result.token)
-    dispatch({ type: 'SET_USER', payload: { user: result.user, token: result.token } })
+    dispatch({ type: 'SET_USER', payload: { user: result.user } })
   }, [])
 
-  const logout = useCallback(() => {
-    localStorage.removeItem('ml_token')
-    dispatch({ type: 'CLEAR_USER' })
-    window.location.href = '/login'
+  const logout = useCallback(async (options?: LogoutOptions | unknown) => {
+    if (isLoggingOutRef.current) return
+    isLoggingOutRef.current = true
+    const skipServerCall =
+      Boolean(options && typeof options === 'object' && 'skipServerCall' in options && (options as LogoutOptions).skipServerCall === true)
+    try {
+      setClientSessionActive(false)
+      if (!skipServerCall) {
+        try {
+          await authService.logout()
+        } catch {
+          // Ignore network errors on logout
+        }
+      }
+      dispatch({ type: 'CLEAR_USER' })
+    } finally {
+      isLoggingOutRef.current = false
+    }
   }, [])
 
   return (
@@ -96,12 +118,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   )
-}
-
-// ─── Hook ─────────────────────────────────────────────────────────────────────
-
-export function useAuth(): AuthContextValue {
-  const ctx = useContext(AuthContext)
-  if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>')
-  return ctx
 }

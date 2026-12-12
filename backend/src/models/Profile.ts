@@ -1,4 +1,5 @@
-﻿import { Schema, model, Document, Types } from 'mongoose'
+import { Schema, model, Document, Types } from 'mongoose'
+import { isValidSafeHttpUrl } from '../utils/urlValidator'
 
 export interface IProfile extends Document {
   userId: Types.ObjectId
@@ -26,7 +27,14 @@ const profileSchema = new Schema<IProfile>(
       unique: true,
       index: true,
     },
-    avatarUrl: { type: String, trim: true },
+    avatarUrl: {
+      type: String,
+      trim: true,
+      validate: {
+        validator: (v: string | undefined) => !v || isValidSafeHttpUrl(v),
+        message: 'avatarUrl must be a valid http:// or https:// URL',
+      },
+    },
     department: { type: String, trim: true, maxlength: 100 },
     year: {
       type: String,
@@ -38,8 +46,22 @@ const profileSchema = new Schema<IProfile>(
     careerInterests: [{ type: String, trim: true }],
     mentorshipGoals: { type: String, trim: true, maxlength: 300 },
     availabilityNote: { type: String, trim: true, maxlength: 200 },
-    linkedIn: { type: String, trim: true },
-    github: { type: String, trim: true },
+    linkedIn: {
+      type: String,
+      trim: true,
+      validate: {
+        validator: (v: string | undefined) => !v || isValidSafeHttpUrl(v),
+        message: 'linkedIn must be a valid http:// or https:// URL',
+      },
+    },
+    github: {
+      type: String,
+      trim: true,
+      validate: {
+        validator: (v: string | undefined) => !v || isValidSafeHttpUrl(v),
+        message: 'github must be a valid http:// or https:// URL',
+      },
+    },
   },
   { timestamps: true }
 )

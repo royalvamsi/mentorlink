@@ -19,6 +19,11 @@ export type UserRole = (typeof USER_ROLES)[number]
 export interface JwtPayload {
   userId: string
   role: UserRole
+  /**
+   * Snapshot of the user's tokenVersion at time of signing.
+   * If the stored tokenVersion has been bumped, this token is considered revoked.
+   */
+  tokenVersion: number
 }
 
 // ─── Request Bodies ───────────────────────────────────────────────────────────
@@ -58,10 +63,13 @@ export interface SafeUser {
   name: string
   email: string
   role: UserRole
+  isActive: boolean
   createdAt: Date
+  token?: string
 }
 
 export interface AuthResult {
   token: string
   user: SafeUser
 }
+

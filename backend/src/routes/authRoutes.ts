@@ -1,5 +1,16 @@
 import { Router } from 'express'
-import { register, login, getMe, forgotPassword, resetPassword } from '../controllers/auth.controller'
+import {
+  register,
+  login,
+  getMe,
+  getSession,
+  forgotPassword,
+  resetPassword,
+  logout,
+  requestDeletion,
+  cancelDeletion,
+  getDeletionStatus,
+} from '../controllers/auth.controller'
 import { verifyToken } from '../middleware/verifyToken'
 
 const router = Router()
@@ -29,10 +40,22 @@ router.post('/forgot-password', forgotPassword)
 router.post('/reset-password', resetPassword)
 
 /**
+ * POST /api/auth/logout
+ * Invalidate current session and disconnects WebSockets on the server.
+ */
+router.post('/logout', verifyToken, logout)
+
+router.get('/session', getSession)
+
+/**
  * GET /api/auth/me
- * Returns the authenticated user's profile. Requires Bearer token.
+ * Returns the authenticated user's profile.
  */
 router.get('/me', verifyToken, getMe)
+
+router.get('/deletion-request', verifyToken, getDeletionStatus)
+router.post('/deletion-request', verifyToken, requestDeletion)
+router.delete('/deletion-request', verifyToken, cancelDeletion)
 
 export default router
 

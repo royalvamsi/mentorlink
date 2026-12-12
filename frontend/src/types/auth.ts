@@ -5,10 +5,13 @@ export type RegisterRole = 'JUNIOR' | 'SENIOR' | 'ALUMNI'
 
 export interface User {
   id: string
+  _id?: string
   name: string
   email: string
   role: UserRole
   createdAt: string
+  token?: string
+  isActive?: boolean
 }
 
 // --- Auth State ---------------------------------------------------------------
@@ -38,15 +41,24 @@ export interface AuthResponse {
   status: string
   message?: string
   data: {
-    token: string
+    token?: string
     user: User
+  }
+}
+
+export interface SessionResponse {
+  status: string
+  data: {
+    authenticated: boolean
+    user: User | null
   }
 }
 
 export interface MeResponse {
   status: string
-  data: User
+  data: User & { token?: string }
 }
+
 
 export interface ForgotPasswordData {
   email: string

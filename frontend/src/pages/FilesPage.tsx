@@ -1,8 +1,7 @@
 import { useState, useEffect, type FormEvent, type DragEvent } from 'react'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../hooks/useAuth'
 import { api } from '../services/authService'
-import { Navbar } from '../components/Navbar'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
 import {
   FolderOpen,
   UploadCloud,
@@ -59,6 +58,7 @@ interface FileRecord {
   size: number
   category: string
   description?: string
+  scanStatus?: 'PENDING_SCAN' | 'CLEAN' | 'QUARANTINED'
   downloadCount: number
   createdAt: string
   uploaderId: { _id: string; name: string; role: string }
@@ -115,9 +115,8 @@ export default function FilesPage() {
     formData.append('category', category)
     if (description) formData.append('description', description)
     try {
-      const token = localStorage.getItem('ml_token')
-      await axios.post(`${API_BASE}/api/files/upload`, formData, {
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' },
+      await api.post('/api/files/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
       })
       setSuccess('Resource uploaded to campus hub successfully!')
       setShowUpload(false)
@@ -125,7 +124,7 @@ export default function FilesPage() {
       setDescription('')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Upload failed')
+      setError(getApiErrorMessage(err, 'Upload failed'))
     } finally {
       setUploading(false)
     }
@@ -139,19 +138,27 @@ export default function FilesPage() {
       setSuccess('File removed from library')
       await refresh()
     } catch (err) {
-      if (axios.isAxiosError(err)) setError(err.response?.data?.message ?? 'Failed to delete file')
+      setError(getApiErrorMessage(err, 'Failed to delete file'))
     }
   }
 
-  function handleDownload(id: string) {
-    const token = localStorage.getItem('ml_token')
-    window.open(`${API_BASE}/api/files/download/${id}?token=${token}`, '_blank')
+  async function handleDownload(id: string) {
+    try {
+      const res = await api.post<{ status: string; data: { ticket: string } }>(
+        `/api/files/${id}/ticket`,
+        {}
+      )
+      const ticket = res.data?.data?.ticket
+      if (ticket) {
+        window.open(`${API_BASE}/api/files/download/${id}?ticket=${encodeURIComponent(ticket)}`, '_blank', 'noopener,noreferrer')
+      }
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Failed to initiate secure download'))
+    }
   }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
           <div>
@@ -309,6 +316,16 @@ export default function FilesPage() {
                     <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full border uppercase tracking-wider ${CATEGORY_COLORS[file.category] ?? 'bg-slate-100 text-slate-700'}`}>
                       {CATEGORY_LABELS[file.category]}
                     </span>
+                    {file.scanStatus === 'QUARANTINED' && (
+                      <span className="px-2 py-0.5 text-[10px] font-bold rounded-full border uppercase tracking-wider bg-rose-50 text-rose-700 border-rose-200">
+                        Quarantined
+                      </span>
+                    )}
+                    {file.scanStatus === 'PENDING_SCAN' && (
+                      <span className="px-2 py-0.5 text-[10px] font-bold rounded-full border uppercase tracking-wider bg-amber-50 text-amber-800 border-amber-200">
+                        Pending Security Scan
+                      </span>
+                    )}
                   </div>
 
                   <div className="text-xs text-slate-400 flex items-center gap-2 sm:gap-3 flex-wrap">
@@ -331,10 +348,28 @@ export default function FilesPage() {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     onClick={() => handleDownload(file._id)}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 text-xs font-bold rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-700 hover:bg-indigo-100 transition"
+                    disabled={file.scanStatus !== 'CLEAN'}
+                    title={
+                      file.scanStatus === 'QUARANTINED'
+                        ? 'Quarantined pending security review'
+                        : file.scanStatus !== 'CLEAN'
+                          ? 'Unavailable until malware scan completes'
+                          : 'Download file'
+                    }
+                    className={`inline-flex items-center gap-1 px-3.5 py-2 text-xs font-bold rounded-xl border transition ${
+                      file.scanStatus !== 'CLEAN'
+                        ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                        : 'bg-indigo-50 border-indigo-100 text-indigo-700 hover:bg-indigo-100'
+                    }`}
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Download</span>
+                    <span className="hidden sm:inline">
+                      {file.scanStatus === 'QUARANTINED'
+                        ? 'Quarantined'
+                        : file.scanStatus !== 'CLEAN'
+                          ? 'Unscanned'
+                          : 'Download'}
+                    </span>
                   </button>
                   {file.uploaderId?._id === user?.id && (
                     <button

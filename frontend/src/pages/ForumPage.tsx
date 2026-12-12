@@ -1,8 +1,8 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import { useState, useEffect, useCallback, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { forumService, type Post, CATEGORIES, type PostCategory } from '../services/forumService'
-import { Navbar } from '../components/Navbar'
-import axios from 'axios'
+import { getApiErrorMessage } from '../utils/errors'
+import { Modal } from '../components/ui/Modal'
 import {
   MessageSquare,
   Search,
@@ -51,7 +51,7 @@ export default function ForumPage() {
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState('')
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true)
     try {
       const data = await forumService.getPosts({ category: category || undefined, search: search || undefined, page })
@@ -63,11 +63,11 @@ export default function ForumPage() {
     } finally {
       setLoading(false)
     }
-  }
+  }, [category, search, page])
 
   useEffect(() => {
-    load()
-  }, [category, search, page])
+    void load()
+  }, [load])
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
@@ -82,7 +82,7 @@ export default function ForumPage() {
       })
       if (post) navigate(`/forum/${post._id}`)
     } catch (err) {
-      if (axios.isAxiosError(err)) setCreateError(err.response?.data?.message ?? 'Failed to create post')
+      setCreateError(getApiErrorMessage(err, 'Failed to create post'))
     } finally {
       setCreating(false)
     }
@@ -90,8 +90,6 @@ export default function ForumPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col selection:bg-indigo-500 selection:text-white">
-      <Navbar />
-
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 w-full">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
           <div>
@@ -115,12 +113,13 @@ export default function ForumPage() {
         </div>
 
         {/* Create Post Modal */}
-        {showCreate && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-in fade-in">
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
-              <h2 className="text-lg font-extrabold text-slate-900 mb-1">Create Discussion Post</h2>
-              <p className="text-xs text-slate-500 mb-5">Share career questions, academic queries, or interview advice with the community.</p>
-
+        <Modal
+          open={showCreate}
+          onClose={() => setShowCreate(false)}
+          title="Create Discussion Post"
+          description="Share career questions, academic queries, or interview advice with the community."
+          maxWidthClass="max-w-lg"
+        >
               {createError && (
                 <div className="mb-4 px-4 py-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
@@ -194,9 +193,7 @@ export default function ForumPage() {
                   </button>
                 </div>
               </form>
-            </div>
-          </div>
-        )}
+        </Modal>
 
         {/* Search & Category Filter Bar */}
         <div className="bg-white border border-slate-200/80 rounded-2xl p-3 sm:p-4 mb-6 shadow-xs flex flex-col sm:flex-row gap-3">
