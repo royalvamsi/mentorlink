@@ -71,6 +71,13 @@ export async function sendRequest(menteeId: string, mentorId: string, message?: 
   }
 
   const req = await withOptionalTransaction(async (session) => {
+    if (await isBlockedBetween(menteeId, mentorId, session)) {
+      throw new MentorshipServiceError(
+        403,
+        'Interaction is unavailable because a block is active between these users'
+      )
+    }
+
     try {
       const created = await MentorshipRequest.create(
         [
@@ -161,7 +168,7 @@ export async function acceptRequest(mentorId: string, requestId: string) {
     if (!menteeDoc || menteeDoc.isActive === false) {
       throw new MentorshipServiceError(400, 'Cannot accept request from an inactive user')
     }
-    if (await isBlockedBetween(existingReq.menteeId.toString(), mentorId)) {
+    if (await isBlockedBetween(existingReq.menteeId.toString(), mentorId, session)) {
       throw new MentorshipServiceError(403, 'Cannot accept request while a block is active between these users')
     }
 

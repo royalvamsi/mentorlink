@@ -49,10 +49,17 @@ This runbook covers day-2 operations, health monitoring, failure recovery, and d
 ## 3. Backup & Disaster Recovery Plan
 
 ### Pilot Recovery Objectives (Proposed Targets)
-- **RPO (Recovery Point Objective):** **<= 24 hours** (automated daily MongoDB Atlas continuous/cloud backup snapshots) or **<= 1 hour** if MongoDB Atlas Continuous Cloud Backup (M10+ tier) is enabled.
+- **Atlas M0 (Current Staging / Dev Tier):** Automated cloud snapshots are **not** included on M0; recovery relies on operator-triggered `mongodump` archives (manual RPO determined by operator backup cadence).
+- **Atlas M10+ (Production Pilot Target RPO):** **<= 24 hours** (automated daily MongoDB Atlas Cloud Backup snapshots) or **<= 1 hour** with Atlas Continuous Cloud Backup enabled.
 - **RTO (Recovery Time Objective):** **<= 2 hours** for restoring backend + database from snapshot to healthy `/api/health/ready`.
 
-> **Important:** Automated backups are **NOT enabled automatically** by code — the operator MUST verify that MongoDB Atlas Cloud Backups and R2/S3 Bucket Versioning are turned on in the respective dashboards before opening the pilot.
+> **Important:** Automated backups are **NOT enabled automatically** by code — the operator MUST verify that MongoDB Atlas Cloud Backups (M10+ before production pilot) and R2/S3 Bucket Versioning are turned on in the respective dashboards before opening the pilot.
+
+### Backup & Recovery Proven Limitations & Rules (Phase B5/B7)
+1. **Credential-Safe `mongodump` Execution (Windows PowerShell):** Never pass `MONGO_URI` directly as a CLI argument (exposes credentials in process lists/shell history). Write `uri: "..."` into a temporary file locked with restricted user-only NTFS ACLs (`icacls ... /inheritance:r /grant:r "$($env:USERNAME):(R)"`), pass `--config=<tempFile>`, compress with `--archive=<path>.archive.gz --gzip`, compute SHA-256, and delete the temporary config in a `finally` block.
+2. **Namespace Mapping & URI Trap on `mongorestore`:** When restoring into a different database name (e.g., `mentorlink_tx_verify` -> `mentorlink_restore_verify`), **omit** the `/<dbName>` suffix from `--uri` and specify `--nsInclude="<sourceDb>.*" --nsFrom="<sourceDb>.*" --nsTo="<targetDb>.*"`. Passing a `/<targetDb>` path in `--uri` without `--nsFrom`/`--nsTo` silently restores **0 documents** even though `mongorestore` exits `0`. Never run `--drop` against a live database.
+3. **Cross-Version MongoDB Warning:** Atlas M0 runs MongoDB `8.0.x` (`8.0.40` verified). Restoring onto a local `8.3.8` replica set succeeds for BSON data/indexes (`21/21` collections, `100/100` indexes, `144/144` synthetic docs, exact BSON SHA-256 match) but emits a cross-version `unsupported`/mismatch warning. Local `8.0.x` binary testing was unavailable (`8.3.8` only installed); verify same-major `8.0.x` restore or native Atlas snapshot restore before public launch.
+4. **Backup Security, Privacy & Retention:** Post-bootstrap staging and production archives contain real `ADMIN` / user authentication records (emails, bcrypt password hashes, audit logs). Store backups strictly outside Git repositories under encrypted disk/vault storage (e.g., BitLocker/EFS + restricted NTFS ACLs), emit sanitized `.manifest.json` files (counts, index specs, SHA-256 only — zero PII/hashes), and purge temporary restore drills immediately after verification.
 
 ### Backup & Recovery Scenarios
 
@@ -68,8 +75,8 @@ This runbook covers day-2 operations, health monitoring, failure recovery, and d
 
 ## 4. Isolated Backup/Recovery Verification Checklist (Pre-Pilot)
 Before onboarding real students:
-1. Take an on-demand Atlas backup snapshot.
-2. Restore that snapshot into an isolated staging database/project.
-3. Verify record counts (`users`, `mentorships`, `conversations`, `messages`, `bookings`, `auditlogs`).
-4. Run `npm run check:indexes -- --env-file=.env.staging` against the restored staging DB (verifies 19 models / 79 indexes).
-5. Verify a test login + message history read against the restored staging API.
+1. Take an on-demand Atlas backup snapshot (or credential-safe `mongodump --config=<aclFile> --archive=<out>.archive.gz --gzip`).
+2. Restore that snapshot into an **empty, isolated** local/staging database/project using explicit `--nsFrom`/`--nsTo` remapping (never `--drop` onto live DBs; confirm same-version `8.0.x` parity or document cross-version warnings).
+3. Verify per-collection record counts (`users`, `mentorships`, `conversations`, `messages`, `bookings`, `auditlogs`), complete index metadata (`key`, `unique`, `partialFilterExpression`), and deterministic BSON document SHA-256 checksums against the manifest.
+4. Run `npm run check:indexes -- --env-file=.env.staging` against the restored DB (verifies `19` models / `79` declared indexes) and run transactional write/rollback sanity checks (`E11000`, `409`, abort rollback).
+5. Verify a test login + message history read against the restored API, then securely destroy any temporary local restore directories when complete.

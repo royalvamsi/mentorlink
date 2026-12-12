@@ -1,8 +1,9 @@
-import { Types } from 'mongoose'
+import { Types, type ClientSession } from 'mongoose'
 import UserBlock from '../models/UserBlock'
 import User from '../models/User'
 import MentorshipRequest from '../models/MentorshipRequest'
 import { AppError } from '../utils/AppError'
+import { withOptionalTransaction } from '../utils/dbTransaction'
 import { recordAuditLog } from './audit.service'
 import { evictMatchingCache } from './matching.service'
 
@@ -13,18 +14,22 @@ export class BlockServiceError extends AppError {
   }
 }
 
-export async function isBlockedBetween(userA: string, userB: string): Promise<boolean> {
+export async function isBlockedBetween(
+  userA: string,
+  userB: string,
+  session?: ClientSession | null
+): Promise<boolean> {
   if (!Types.ObjectId.isValid(userA) || !Types.ObjectId.isValid(userB)) return false
   const oidA = new Types.ObjectId(userA)
   const oidB = new Types.ObjectId(userB)
-  const match = await UserBlock.findOne({
+  const query = UserBlock.findOne({
     $or: [
       { blockerId: oidA, blockedId: oidB },
       { blockerId: oidB, blockedId: oidA },
     ],
-  })
-    .select('_id')
-    .lean()
+  }).select('_id')
+  if (session) query.session(session)
+  const match = await query.lean()
   return Boolean(match)
 }
 
@@ -70,39 +75,47 @@ export async function blockUser(
   const targetOid = new Types.ObjectId(targetUserId)
   const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 300) : undefined
 
-  const block = await UserBlock.findOneAndUpdate(
-    { blockerId: blockerOid, blockedId: targetOid },
-    {
-      $setOnInsert: {
-        blockerId: blockerOid,
-        blockedId: targetOid,
+  const { result: block } = await withOptionalTransaction(async (session) => {
+    const upserted = await UserBlock.findOneAndUpdate(
+      { blockerId: blockerOid, blockedId: targetOid },
+      {
+        $setOnInsert: {
+          blockerId: blockerOid,
+          blockedId: targetOid,
+        },
+        ...(cleanReason ? { $set: { reason: cleanReason } } : {}),
       },
-      ...(cleanReason ? { $set: { reason: cleanReason } } : {}),
-    },
-    { upsert: true, returnDocument: 'after' }
-  )
+      { upsert: true, returnDocument: 'after', ...(session ? { session } : {}) }
+    )
 
-  // Cancel any pending mentorship requests between the blocked pair
-  await MentorshipRequest.updateMany(
-    {
-      status: 'PENDING',
-      $or: [
-        { menteeId: blockerOid, mentorId: targetOid },
-        { menteeId: targetOid, mentorId: blockerOid },
-      ],
-    },
-    { $set: { status: 'CANCELLED' } }
-  )
+    // Atomically cancel pending mentorship requests so concurrent acceptRequest serializes on request lock
+    await MentorshipRequest.updateMany(
+      {
+        status: 'PENDING',
+        $or: [
+          { menteeId: blockerOid, mentorId: targetOid },
+          { menteeId: targetOid, mentorId: blockerOid },
+        ],
+      },
+      { $set: { status: 'CANCELLED' } },
+      session ? { session } : undefined
+    )
 
-  await recordAuditLog({
-    actorId: blockerId,
-    actorRole: blockerRole,
-    action: 'USER_BLOCKED',
-    targetType: 'BLOCK',
-    targetId: targetUserId,
-    correlationId,
-    metadata: { ...(cleanReason ? { reason: cleanReason } : {}) },
-  }).catch(() => {})
+    await recordAuditLog(
+      {
+        actorId: blockerId,
+        actorRole: blockerRole,
+        action: 'USER_BLOCKED',
+        targetType: 'BLOCK',
+        targetId: targetUserId,
+        correlationId,
+        metadata: { ...(cleanReason ? { reason: cleanReason } : {}) },
+      },
+      session
+    )
+
+    return upserted
+  })
 
   evictMatchingCache(blockerId)
   evictMatchingCache(targetUserId)

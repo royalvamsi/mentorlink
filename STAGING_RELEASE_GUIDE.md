@@ -143,10 +143,12 @@ npx tsx src/scripts/migrations/001_backfill_user_status_and_token_version.ts --e
 npx tsx src/scripts/migrations/002_booking_partial_unique_index.ts --env-file=.env.staging
 npx tsx src/scripts/migrations/003_phase2_and_3_indexes_and_backfill.ts --env-file=.env.staging
 
-# 2. Take a baseline pre-migration backup (Atlas Snapshot on M10+ or mongodump on M0)
-# mongodump --uri="<MONGO_URI_FROM_ENV_STAGING>" --archive=.\staging-pre-migration.archive --gzip
-# Restore command if rollback is ever needed (verify target DB first):
-# mongorestore --uri="<MONGO_URI_FROM_ENV_STAGING>" --archive=.\staging-pre-migration.archive --gzip --nsInclude="mentorlink_staging.*"
+# 2. Take a baseline pre-migration backup (Atlas Snapshot on M10+ or credential-safe mongodump via --config on M0)
+# Write `uri: "<MONGO_URI_FROM_ENV_STAGING>"` to a user-ACL-restricted temp YAML, run:
+# mongodump --config=<restrictedTempConfig.yaml> --db=mentorlink_staging --archive=.\staging-pre-migration.archive.gz --gzip
+# Delete the temp YAML immediately after `mongodump`. Store archives outside Git with restricted ACLs/encryption (post-bootstrap dumps contain ADMIN bcrypt hashes).
+# Restore into an EMPTY target DB using namespace mapping WITHOUT appending a DB name to the URI (avoid silent 0-doc restores):
+# mongorestore --config=<restrictedTargetConfig.yaml> --archive=.\staging-pre-migration.archive.gz --gzip --nsInclude="mentorlink_staging.*" --nsFrom="mentorlink_staging.*" --nsTo="mentorlink_restore_verify.*"
 
 # 3. Initialize all 19 core collections & 79 declared schema indexes additively on fresh staging DB
 npm run init:indexes -- --env-file=.env.staging --apply --confirm-db=mentorlink_staging
@@ -190,7 +192,7 @@ Run using two real test accounts (`staging-junior@...`, `staging-mentor@...`) + 
    - Attempt download while `scanStatus === 'PENDING_SCAN'` -> expect **`403`** (`"File cannot be downloaded until security scanning verifies it as clean"`) — confirming unscanned files remain blocked until an AV scanner marks them `CLEAN`.
 4. **Secure WebSocket (`wss://`) & Reconnect Catchup:** Open `/chat` -> verify DevTools Network `WS` frame `101 Switching Protocols` over `wss://` with cookie -> exchange real-time messages -> briefly toggle browser Offline -> Online -> send missed message from peer -> verify auto-reconnect (`SocketContext`) recovers rooms and syncs missed message.
 5. **Session Revocation & Deletion Retention Hold:** Suspend test user or click `Approve Retention Hold` inside Admin `Deletion Requests` -> verify suspended browser evicts to `/login` cleanly and `AuditLog` records `DELETION_REQUEST_APPROVED` without deleting historical DB records.
-6. **Backup & Restore Drill (Atlas):** Export staging database snapshot (`mongodump` on M0 or Atlas snapshot on M10+), restore into a temporary isolated cluster/DB, run `npm run check:indexes`, and verify record counts match.
+6. **Backup & Restore Drill (Atlas -> Isolated Replica Set):** Export encrypted staging/test snapshot via `--config` (`mongodump ... --archive=*.archive.gz --gzip`) outside Git, compute archive SHA-256 + sanitized manifest, restore into an **empty** isolated replica-set DB using `--nsInclude`/`--nsFrom`/`--nsTo` (without `/<db>` in URI), verify BSON checksums + `npm run check:indexes`, and note that restoring Atlas `8.0.x` onto local `8.3.x` emits a cross-version warning (verify `8.0.x` parity or Atlas M10+ native restore before public launch).
 
 ---
 
@@ -229,11 +231,12 @@ Run using two real test accounts (`staging-junior@...`, `staging-mentor@...`) + 
 
 ## 10. Staging Acceptance Checklist
 
-- [x] `git push -u origin phase-2/hardening` completed cleanly and all 3 CI jobs (`backend`, `frontend`, `browser-e2e`) passed remotely on GitHub Actions (`48840882497`).
-- [ ] Staging MongoDB Atlas replica set provisioned and `init:indexes` + Migrations `001`, `002`, `003` dry-run + `--apply --confirm-db=mentorlink_staging` completed via `--env-file=.env.staging`.
-- [ ] `npm run check:indexes -- --env-file=.env.staging` passed (`0` missing collections, `0` missing keys across 19 models / 79 indexes, `0` mismatched options).
-- [ ] `npm run bootstrap:admin -- --env-file=.env.staging --confirm-db=mentorlink_staging` created the initial Staging `ADMIN` cleanly via hidden password prompt.
+- [x] `git push -u origin phase-2/hardening` completed cleanly and CI (`backend`, `frontend`, `browser-e2e`) passed remotely on GitHub Actions (`48858640542` / `48858649004`; re-verified after Phase B6/B7 fixes).
+- [x] Staging MongoDB Atlas replica set (`mentorlink_staging`) provisioned and `init:indexes` + Migrations `001`, `002`, `003` dry-run + `--apply --confirm-db=mentorlink_staging` completed via `--env-file=.env.staging`.
+- [x] `npm run check:indexes -- --env-file=.env.staging` passed (`0` missing collections, `0` missing keys across `19` models / `79` declared indexes, `0` mismatched options).
+- [x] `npm run bootstrap:admin -- --env-file=.env.staging --confirm-db=mentorlink_staging` created the initial Staging `ADMIN` cleanly via hidden password prompt (`20` collections, `99` total indexes, `3` documents).
+- [x] Pre-migration & post-bootstrap `mentorlink_staging` compressed backups + B5 isolated local replica-set restore drill (`21/21` collections, `100/100` indexes, `144/144` docs, BSON SHA-256 verified against `8.3.8` with cross-version `8.0.40 -> 8.3.8` caveat documented).
 - [ ] Render Staging Backend deployed (`NODE_ENV=production`, `COOKIE_ONLY_AUTH=true`, `MALWARE_SCANNER_VERIFIED=false`) and `GET /api/health/ready` returns `200 OK`.
 - [ ] Vercel Staging Frontend deployed (`VITE_API_URL` configured) on matching apex subdomain (`COOKIE_DOMAIN` active).
 - [ ] `npm run smoke:providers -- --confirm-smoke --email-to=<operator>` succeeded for DB ping + real email delivery.
-- [ ] Password reset real email, R2 private upload + `PENDING_SCAN` 403 block, `HttpOnly` cookie session + CSRF rejection, `wss://` Socket.IO chat/reconnect, Admin deletion retention hold, and backup restore drill verified cleanly in staging.
+- [ ] Password reset real email, R2 private upload + `PENDING_SCAN` 403 block, `HttpOnly` cookie session + CSRF rejection, `wss://` Socket.IO chat/reconnect, Admin deletion retention hold, and same-version `8.0.x` backup restore drill verified cleanly in staging.

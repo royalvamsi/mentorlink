@@ -85,3 +85,10 @@ npm run init:indexes -- --env-file=.env.production --apply --confirm-db=<prodDb>
 # 4. Verify 19 models and 79 declared indexes (must exit 0)
 npm run check:indexes -- --env-file=.env.production
 ```
+
+## Backup, Restore & Cross-Version Rules (Phase B5/B7)
+
+- **Credential-Safe Backups:** Never pass `--uri` with inline credentials on CLI. Use `--config=<aclRestrictedYaml>` (deleted in `finally`) and `--archive=<outsideRepo>.archive.gz --gzip`, plus SHA-256 verification and sanitized manifests.
+- **Namespace Remapping Trap:** When restoring to a differently named database (e.g., an isolated local recovery DB), omit `/<dbName>` from the URI and explicitly pass `--nsInclude="<src>.*" --nsFrom="<src>.*" --nsTo="<dst>.*"`. Otherwise `mongorestore` silently restores `0` documents. Never pass `--drop` against a live database.
+- **Sensitive Admin Credentials in Dumps:** Post-bootstrap backups contain `ADMIN` emails, bcrypt password hashes, and audit logs. Encrypt backup media/storage, restrict NTFS ACLs, and never store backups in Git.
+- **MongoDB Version Parity:** Atlas M0 runs `8.0.x` (`8.0.40`). Local restores onto `8.3.8` trigger a cross-version mismatch warning even when BSON checksums match `100%`; validate same-major `8.0.x` restore or Atlas M10+ native snapshots before production launch.

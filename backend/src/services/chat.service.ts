@@ -3,7 +3,16 @@ import Message from '../models/Message'
 import User from '../models/User'
 import { Types, type ClientSession } from 'mongoose'
 import { AppError } from '../utils/AppError'
+import { TransientTransactionConflictError } from '../utils/dbTransaction'
 import { isBlockedBetween } from './block.service'
+
+function isParticipantKeyDuplicateError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { code?: number; keyPattern?: Record<string, unknown>; message?: string }
+  if (e.code !== 11000) return false
+  if (e.keyPattern && 'participantKey' in e.keyPattern) return true
+  return typeof e.message === 'string' && e.message.includes('participantKey')
+}
 
 export class ChatServiceError extends AppError {
   constructor(statusCode: number, message: string, code?: string) {
@@ -23,7 +32,7 @@ export async function getOrCreateConversation(
   if (!Types.ObjectId.isValid(userId1) || !Types.ObjectId.isValid(userId2)) {
     throw new ChatServiceError(400, 'Invalid user ID')
   }
-  if (await isBlockedBetween(userId1, userId2)) {
+  if (await isBlockedBetween(userId1, userId2, options.session)) {
     throw new ChatServiceError(403, 'Messaging is unavailable due to an active user block')
   }
 
@@ -50,11 +59,27 @@ export async function getOrCreateConversation(
   if (existing) {
     // Lazily populate canonical participantKey on legacy conversations if absent
     if (!existing.participantKey) {
-      await Conversation.updateOne(
-        { _id: existing._id, participantKey: { $exists: false } },
-        { $set: { participantKey } },
-        options.session ? { session: options.session } : undefined
-      ).catch(() => { })
+      if (options.session) {
+        try {
+          await Conversation.updateOne(
+            { _id: existing._id, participantKey: { $exists: false } },
+            { $set: { participantKey } },
+            { session: options.session }
+          )
+        } catch (err: unknown) {
+          if (isParticipantKeyDuplicateError(err)) {
+            throw new TransientTransactionConflictError(
+              'Legacy conversation participantKey backfill conflicted inside active transaction'
+            )
+          }
+          throw err
+        }
+      } else {
+        await Conversation.updateOne(
+          { _id: existing._id, participantKey: { $exists: false } },
+          { $set: { participantKey } }
+        ).catch(() => { })
+      }
     }
     return existing
   }
@@ -81,10 +106,14 @@ export async function getOrCreateConversation(
     ).populate('participants', 'name role')
     return upserted
   } catch (err: unknown) {
-    if ((err as { code?: number })?.code === 11000) {
-      const winner = Conversation.findOne({ participantKey }).populate('participants', 'name role')
-      if (options.session) winner.session(options.session)
-      return winner
+    if (isParticipantKeyDuplicateError(err)) {
+      if (options.session) {
+        // Server-side transaction is already aborted after E11000; never query on options.session.
+        throw new TransientTransactionConflictError(
+          'Conversation creation raced on participantKey inside active transaction'
+        )
+      }
+      return Conversation.findOne({ participantKey }).populate('participants', 'name role')
     }
     throw err
   }
